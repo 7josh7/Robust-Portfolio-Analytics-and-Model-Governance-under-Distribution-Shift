@@ -84,8 +84,63 @@ All variants enforced `bounds = [0.0, 0.25]` (except `static_60_40_spy_ief`), `n
 
 ---
 
-## 5. Reproducibility
+## 5. Return–Drawdown Frontier, Paired Bootstrap Inference, & Full-Log DSR Synthesis
+
+### 5.1 Net Return vs. Maximum Drawdown Frontier
+
+![Net Return vs. Maximum Drawdown Frontier](figures/return_drawdown_frontier.png)
+
+- **Empty target zone:** No unlevered, `[0.0, 0.25]`-capped strategy enters the shaded mandate target zone ($\ge 10\%$ net CAGR and $\le 20\%$ max drawdown).
+- **Strongest candidate by drawdown tier (2016–2025 / 2011–2015):**
+  - **10% Max DD limit:** Only `cash_tbill_only` (`2.24%` / `0.05%` CAGR, `0.0%` DD) strictly clears 10% in 2016–2025; `trend_12m_drmv_regularized` is just outside at **-10.90% DD** (**5.89% CAGR**, `85d` recovery) in 2016–2025 and **-6.04% DD** (**5.40% CAGR**) in 2011–2015.
+  - **15% Max DD limit:** `trend_12m_drmv_regularized` (**5.89% CAGR / -10.90% DD** in 2016–2025; **5.40% / -6.04%** in 2011–2015).
+  - **20% Max DD limit:** `always_eligible_drmv_regularized` (**7.14% CAGR / -19.89% DD** in 2016–2025, `672d` recovery; **4.57% / -7.24%** in 2011–2015).
+  - **>10% CAGR (`sample_mean_variance`):** Only reached at **-28.79% to -30.02% max drawdown** (`11.24%` realistic 25%-cap; `13.48%` legacy 35%-cap with 70% `SPY+QQQ` concentration).
+
+### 5.2 Stress Subwindows & Sensitivity Battery
+
+![Stress-Window Drawdowns and Cost/Lookback Sensitivities](figures/stress_and_sensitivity.png)
+
+| Sensitivity Dimension (2016–2025) | `always_elig_drmv` CAGR / Sharpe / MaxDD | `trend_12m_drmv` CAGR / Sharpe / MaxDD | `trend_12m_inv_vol` CAGR / Sharpe / MaxDD |
+| :--- | ---: | ---: | ---: |
+| **Base (`5 bps`, `1d lag`, `band=0.0`, `252d`)** | 7.14% / 0.627 / -19.89% | **5.89% / 0.658 / -10.90%** | 4.95% / 0.477 / -14.18% |
+| **Cost `0 bps`** | 7.15% / 0.628 / -19.88% | 5.98% / 0.673 / -10.90% | 5.03% / 0.491 / -14.17% |
+| **Cost `15 bps`** | 7.11% / 0.624 / -19.90% | 5.71% / 0.627 / -10.92% | 4.78% / 0.450 / -14.20% |
+| **Cost `25 bps`** | 7.09% / 0.621 / -19.91% | 5.54% / 0.597 / -10.93% | 4.62% / 0.422 / -14.22% |
+| **Overlay `no_trade_band_l1=0.05` (`full=0.20`)** | 7.42% / 0.639 / -19.82% | 5.93% / 0.654 / -11.47% | 5.13% / 0.502 / -14.26% |
+| **Execution lag `2d`** | 7.12% / 0.623 / -19.88% | 5.63% / 0.621 / -12.12% | 5.20% / 0.505 / -15.57% |
+| **Lookback `189d` / `315d`** | — | 5.18% / 0.579 / -7.91% (`189d`) · 6.56% / 0.755 / -11.83% (`315d`) | 5.17% / 0.556 / -9.99% (`189d`) · 5.48% / 0.553 / -14.18% (`315d`) |
+
+### 5.3 Paired Stationary Block Bootstrap vs. Benchmarks (`n_boot=2000`, `avg_block=21d`, `seed=7`)
+
+| Window | Candidate | Benchmark | $\Delta$ Sharpe (Ann.) | 95% Bootstrap CI | Bootstrap $p$ | JKM $p$ |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: |
+| **2016–2025** | `trend_12m_drmv_regularized` | `equal_weight` | +0.028 | [-0.422, +0.446] | 0.893 | 0.900 |
+| **2016–2025** | `trend_12m_drmv_regularized` | `static_60_40_spy_ief` | -0.059 | [-0.544, +0.384] | 0.807 | 0.820 |
+| **2016–2025** | `always_eligible_drmv_regularized` | `equal_weight` | -0.003 | [-0.211, +0.188] | 0.972 | 0.979 |
+| **2016–2025** | `always_eligible_drmv_regularized` | `static_60_40_spy_ief` | -0.090 | [-0.390, +0.194] | 0.541 | 0.627 |
+| **2011–2015** | `trend_12m_drmv_regularized` | `equal_weight` | **+0.715** | **[+0.022, +1.434]** | **0.049** | 0.101 |
+| **2011–2015** | `trend_12m_drmv_regularized` | `static_60_40_spy_ief` | +0.041 | [-0.738, +0.841] | 0.932 | 0.929 |
+| **2008–2015** | `trend_12m_inverse_vol` | `equal_weight` | +0.392 | [-0.210, +0.936] | 0.194 | 0.274 |
+| **2008–2015** | `trend_12m_inverse_vol` | `static_60_40_spy_ief` | +0.155 | [-0.440, +0.695] | 0.624 | 0.672 |
+
+### 5.4 Deflated Sharpe Ratio (DSR) Across Full Trial Log (`N=156` Total / `N=53` Non-Cash Dev)
+
+| Strategy | 2016–2025 Sharpe | DSR (`N=7` Core) | DSR (`N=53` Dev) | DSR (`N=156` Full Log, $SR_0=0.592$) | 2011–2015 Sharpe | DSR (`N=156` Full Log) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `trend_12m_drmv_regularized` | 0.658 | 0.954 | 0.930 | **0.581** | 1.160 | **0.888** |
+| `always_eligible_drmv_regularized` | 0.627 | 0.944 | 0.916 | 0.543 | 0.834 | 0.699 |
+| `trend_12m_inverse_vol` | 0.477 | 0.867 | 0.817 | 0.360 | 0.850 | 0.709 |
+| `always_eligible_inverse_vol` | 0.557 | 0.913 | 0.876 | 0.456 | 0.579 | 0.489 |
+| `equal_weight` | 0.630 | 0.943 | 0.916 | 0.547 | 0.445 | 0.376 |
+| `shrinkage_min_var` | 0.505 | 0.887 | 0.841 | 0.392 | 0.996 | 0.806 |
+| `static_60_40_spy_ief` | 0.717 | 0.969 | 0.951 | 0.651 | 1.119 | 0.870 |
+
+---
+
+## 6. Reproducibility
 
 ```bash
 python scripts/run_frozen_2x2.py --config configs/frozen_2x2.yaml --output-dir outputs/frozen_2x2
+python scripts/synthesize_frozen_2x2.py --input-dir outputs/frozen_2x2 --figures-dir docs/research/figures
 ```
