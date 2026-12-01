@@ -70,10 +70,15 @@ def _vectorized_sharpe(samples: np.ndarray, periods_per_year: int = 252) -> np.n
         return np.where(vol > 0, _vectorized_ann_return(samples, periods_per_year) / vol, np.nan)
 
 
-def _vectorized_arithmetic_sharpe(samples: np.ndarray, periods_per_year: int = 252) -> np.ndarray:
+def _vectorized_arithmetic_sharpe(
+    samples: np.ndarray,
+    periods_per_year: int = 252,
+    annualize: bool = True,
+) -> np.ndarray:
     sd = samples.std(axis=1, ddof=1)
+    scale = np.sqrt(periods_per_year) if annualize else 1.0
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(sd > 0, samples.mean(axis=1) / sd * np.sqrt(periods_per_year), np.nan)
+        return np.where(sd > 0, samples.mean(axis=1) / sd * scale, np.nan)
 
 
 def _vectorized_max_drawdown(samples: np.ndarray) -> np.ndarray:
@@ -244,17 +249,14 @@ def bootstrap_sharpe_difference_test(
     rng = np.random.default_rng(seed)
     idx = stationary_bootstrap_indices(n, avg_block, n_boot, rng)
 
-    def _sr(x: np.ndarray) -> float:
-        sd = x.std(ddof=1)
-        return x.mean() / sd if sd > 0 else np.nan
-
-    def _sr_rows(matrix: np.ndarray) -> np.ndarray:
-        sd = matrix.std(axis=1, ddof=1)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return np.where(sd > 0, matrix.mean(axis=1) / sd, np.nan)
-
-    observed = _sr(va) - _sr(vb)
-    boot = _sr_rows(va[idx]) - _sr_rows(vb[idx])
+    observed = float(
+        _vectorized_arithmetic_sharpe(va[None, :], annualize=False)[0]
+        - _vectorized_arithmetic_sharpe(vb[None, :], annualize=False)[0]
+    )
+    boot = (
+        _vectorized_arithmetic_sharpe(va[idx], annualize=False)
+        - _vectorized_arithmetic_sharpe(vb[idx], annualize=False)
+    )
     boot = boot[np.isfinite(boot)]
     centered = boot - boot.mean()
     p_value = float((np.abs(centered) >= abs(observed)).mean())

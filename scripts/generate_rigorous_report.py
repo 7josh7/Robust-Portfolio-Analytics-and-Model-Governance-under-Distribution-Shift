@@ -15,20 +15,18 @@ import nbformat as nbf
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-md = []
-code = []
 cells = []
 
 
-def M(text: str) -> None:
+def add_markdown(text: str) -> None:
     cells.append(nbf.v4.new_markdown_cell(text.strip()))
 
 
-def C(source: str) -> None:
+def add_code(source: str) -> None:
     cells.append(nbf.v4.new_code_cell(source.strip()))
 
 
-M("""
+add_markdown("""
 # Rigorous Backtest Evaluation: Statistical Inference Report
 
 **Project:** Robust Portfolio Analytics and Model Governance under Distribution Shift
@@ -52,7 +50,7 @@ M("""
 The engine (`src/backtest.py`) uses a rolling 756-day train / 252-day validation / 21-day holding scheme. At each rebalance, hyperparameters (ambiguity radius, delta, covariance estimator) are tuned on the validation slice only; weights then apply to the *next* 21 days. All statistics below therefore operate on strictly out-of-sample returns. The cell below re-derives a rebalance decision from raw prices and confirms the stored artifacts reproduce exactly, and re-computes headline metrics against `summary.csv`.
 """)
 
-C("""
+add_code("""
 import sys, warnings
 sys.path.insert(0, '.')
 warnings.filterwarnings('ignore')
@@ -89,7 +87,7 @@ print(f'OOS daily returns: {net.shape[0]} days x {net.shape[1]} strategies, '
 print(f'Rebalances: {rebalances.index.nunique()}')
 """)
 
-C("""
+add_code("""
 # --- Reproduction integrity checks -----------------------------------------
 universe = data.DEFAULT_UNIVERSE[:12]
 bundle = data.compute_returns(prices[universe])
@@ -122,13 +120,13 @@ for d in sorted(rebalances.index.unique()):
 print('PASS  decision windows end strictly before each holding window (verified by construction in src/backtest.py)')
 """)
 
-M("""
+add_markdown("""
 ## 2. Headline performance with bootstrap confidence intervals
 
 Point estimates alone overstate what a decade of data can distinguish. We attach 95% confidence intervals from a **stationary block bootstrap** (Politis-Romano, mean block 21 days, 2,000 resamples) which preserves short-horizon autocorrelation and volatility clustering. Two things stand out: the Sharpe intervals are roughly ±0.7 wide, and they overlap almost completely across strategies. Any ranking within this menu is therefore statistically fragile; drawdown intervals separate somewhat more cleanly (sample mean-variance is reliably the worst).
 """)
 
-C("""
+add_code("""
 boot_tbl = ev.bootstrap_summary_table(net_x, n_boot=2000, avg_block=21.0, seed=7)
 extra = pd.DataFrame({
     'ann_vol': net_x.apply(lambda c: backtest.annualized_volatility(c.dropna())),
@@ -139,7 +137,7 @@ headline = boot_tbl.join(extra).sort_values('sharpe', ascending=False)
 headline.round(3)
 """)
 
-C("""
+add_code("""
 fig, ax = plt.subplots(figsize=(9, 5.5))
 order = headline.sort_values('sharpe')
 ax.errorbar(order['sharpe'], range(len(order)),
@@ -152,7 +150,7 @@ ax.set_title('Sharpe ratios are statistically indistinguishable across the menu'
 ax.legend(); plt.tight_layout(); plt.show()
 """)
 
-M("""
+add_markdown("""
 ## 3. Is the performance itself real? Probabilistic and deflated Sharpe
 
 The **probabilistic Sharpe ratio** (Bailey and Lopez de Prado) gives P[true SR > 0] accounting for sample length, skew, and fat tails. The **deflated Sharpe ratio** additionally penalizes for the fact that 12 strategy variants were evaluated: under the null of zero skill, the *expected maximum* Sharpe across 12 correlated trials of this length is about 0.07 annualized, and each strategy is tested against that hurdle rather than zero.
@@ -160,7 +158,7 @@ The **probabilistic Sharpe ratio** (Bailey and Lopez de Prado) gives P[true SR >
 All PSRs exceed 0.99 and all DSRs exceed 0.98 - the decade of positive risk-adjusted performance is not an artifact of picking the best of the menu. Two caveats belong in any governance document: (i) each robust strategy also tunes hyperparameters internally, but that tuning happens inside the walk-forward validation windows, so it does not contaminate the OOS sample the way report-level selection would; (ii) PSR/DSR defend the claim "positive Sharpe", **not** the claim "better than equal weight" - that is Section 4's job, and the answer there is much less flattering.
 """)
 
-C("""
+add_code("""
 daily_srs = pd.Series({c: net[c].dropna().mean() / net[c].dropna().std() for c in net.columns})
 rows = []
 for c in net.columns:
@@ -172,7 +170,7 @@ for c in net.columns:
 pd.DataFrame(rows).set_index('strategy').sort_values('deflated_sr_prob', ascending=False).round(4)
 """)
 
-M("""
+add_markdown("""
 ## 4. Does any robust allocator beat the benchmarks? Pairwise Sharpe tests
 
 Each candidate is tested against each benchmark with two complementary tests of H0: equal Sharpe - the **Jobson-Korkie test with the Memmel correction** (asymptotic, accounts for the correlation between the two return series) and a **joint stationary-block-bootstrap** test (Ledoit-Wolf style, robust to non-normality; both series resampled on the same time indices to preserve their dependence).
@@ -180,30 +178,30 @@ Each candidate is tested against each benchmark with two complementary tests of 
 The verdict is uniform: **no candidate-benchmark comparison rejects at the 5% level.** The strongest result in the table - DRMV regularized vs. shrinkage min-variance, +0.12 Sharpe, bootstrap p = 0.05 - is the single best of 25 comparisons and does not survive any reasonable multiple-testing adjustment (Bonferroni threshold at 5% family-wise would be p < 0.002). Differences vs. equal weight and inverse-vol are economically small (0.005-0.04 Sharpe) with p-values of 0.6-0.97.
 """)
 
-C("""
+add_code("""
 pairwise = ev.pairwise_sharpe_tests(net_x, CANDIDATES, BENCHMARKS, n_boot=2000, avg_block=21.0, seed=7)
 pairwise['significant_5pct'] = pairwise['boot_p_value'] < 0.05
 pairwise.sort_values('boot_p_value').round(4)
 """)
 
-M("""
+add_markdown("""
 ## 5. Alpha and beta versus the diversified benchmark
 
 Regressing each strategy's daily net returns on equal weight (Newey-West errors, 21 lags) decomposes performance into loading and residual. The robust books run **betas of 0.68-0.84** to equal weight with **R-squared of 0.80-0.97**: they are defensive rescalings of the same diversified exposure, plus a small positive residual of roughly 30-80 bps/yr that is statistically indistinguishable from zero (t-stats less than 1). This is consistent with Section 4 and frames the product correctly: a risk-shaping overlay, not an alpha source.
 """)
 
-C("""
+add_code("""
 alpha_tbl = ev.alpha_table(net, CANDIDATES + ['inverse_vol', 'shrinkage_min_var'], 'equal_weight', lags=21)
 alpha_tbl.sort_values('alpha_t_stat', ascending=False).round(4)
 """)
 
-M("""
+add_markdown("""
 ## 6. Where the robustness shows up: regimes, crises, and paths
 
 Conditioning on trailing 63-day SPY realized volatility (top tercile = "stressed"; full-sample thresholds, so this is diagnostic conditioning, not a tradable signal) and on named crisis windows shows the actual value proposition. In stressed periods every strategy's Sharpe drops, but the robust books cut left-tail damage: stressed-regime max drawdown of about -17.5% vs. -19.8% for equal weight and -25.7% for classical mean-variance. In the COVID crash the Wasserstein proxy was approximately flat (-0.1%) and the DRMV book lost 3.5% while equal weight lost 8.4%. In the 2022 rate shock - a regime where *both* legs of the 60/40 fell - min-variance-style books gave back less, and everything with duration suffered; no allocator in this menu escapes a correlated bond-equity selloff, which is a scope limit worth stating plainly.
 """)
 
-C("""
+add_code("""
 regimes = ev.build_volatility_regimes(asset_returns['SPY'].reindex(net.index), lookback=63, stressed_quantile=2/3)
 conditional = ev.conditional_performance_table(net_x, regimes)
 cond_view = pd.concat({
@@ -214,7 +212,7 @@ cond_view = pd.concat({
 cond_view.round(3)
 """)
 
-C("""
+add_code("""
 windows = {'covid_crash_2020': ('2020-02-19', '2020-04-30'),
            'rate_shock_2022': ('2022-01-01', '2022-10-31'),
            'recovery_2023_2025': ('2023-01-01', '2025-12-30')}
@@ -224,7 +222,7 @@ win_view.join(win_tbl.pivot(index='strategy', columns='window', values='max_draw
               lsuffix='_cumret', rsuffix='_maxdd').round(4)
 """)
 
-C("""
+add_code("""
 focus = ['equal_weight', 'inverse_vol', 'shrinkage_min_var', 'sample_mean_variance',
          'wasserstein_proxy_min_var', 'drmv_regularized_min_var', 'sixty_forty']
 fig, axes = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
@@ -238,13 +236,13 @@ axes[1].axhline(0, c='gray', lw=0.8); axes[1].set_ylabel('Rolling 252d Sharpe')
 plt.tight_layout(); plt.show()
 """)
 
-M("""
+add_markdown("""
 ## 7. Transaction-cost sensitivity
 
 Net returns are rebuilt from gross returns and *executed* turnover under linear costs of 0-50 bps (the production assumption is 5 bps). Because the execution layer (no-trade bands, partial rebalancing) keeps turnover near 1% of book per monthly rebalance, even 50 bps only shaves about 0.01 off the lead strategy's Sharpe. Costs are not a decision variable for this universe and cadence; market-impact modeling would only matter at institutional AUM in less liquid sleeves.
 """)
 
-C("""
+add_code("""
 cost_tbl = ev.cost_sensitivity_table(gross, rebalances, bps_grid=(0.0, 5.0, 10.0, 20.0, 50.0))
 cost_pivot = cost_tbl.pivot(index='strategy', columns='cost_bps', values='sharpe')
 display(cost_pivot.round(3))
@@ -257,7 +255,7 @@ ax.set_title('Sharpe vs. linear transaction costs - conclusions are cost-insensi
 plt.tight_layout(); plt.show()
 """)
 
-M("""
+add_markdown("""
 ## 8. Verdict and recommendations
 
 **Supported by the evidence**

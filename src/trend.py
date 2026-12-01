@@ -64,21 +64,39 @@ def always_eligible_inverse_vol_strategy(
     return baselines.fit_capped_inverse_volatility(vol_slice, bounds=bounds)
 
 
-def always_eligible_drmv_regularized_strategy(
+def _all_cash_result(columns: pd.Index, status: str = "all_cash_trend") -> dict[str, Any]:
+    """Return a zero-weight all-cash strategy result."""
+
+    return {
+        "weights": pd.Series(0.0, index=columns, name="weight"),
+        "status": status,
+        "objective_value": 0.0,
+        "forecast_vol": 0.0,
+        "expected_return": 0.0,
+    }
+
+
+def _run_drmv_tuning(
     train_returns: pd.DataFrame,
     val_returns: pd.DataFrame,
     previous_weights: pd.Series | None,
     config: dict[str, Any],
+    *,
+    bounds: tuple[float, float] | None = None,
+    target_budget: float = 1.0,
+    sensitivity_top_k: int | None = None,
 ) -> dict[str, Any]:
-    """Always-eligible DRMV regularized min-variance strategy."""
+    """Tune DRMV regularized minimum-variance weights for a given asset subset and budget."""
 
+    resolved_bounds = tuple(config["bounds"]) if bounds is None else bounds
+    top_k = config["selection_sensitivity_top_k"] if sensitivity_top_k is None else sensitivity_top_k
     return selection.tune_drmv_regularized_min_variance(
         train_returns=train_returns,
         val_returns=val_returns,
         delta_grid=config["drmv_delta_grid"],
         alpha_bar_scale_grid=config["drmv_alpha_bar_scale_grid"],
         covariance_methods=config["drmv_covariance_methods"],
-        bounds=tuple(config["bounds"]),
+        bounds=resolved_bounds,
         previous_weights=previous_weights,
         turnover_penalty=config["turnover_penalty"],
         p_norm=config["drmv_p_norm"],
@@ -100,11 +118,28 @@ def always_eligible_drmv_regularized_strategy(
         covariance_perturbation_scale=config["selection_covariance_perturbation_scale"],
         corruption_noise_scale=config["selection_corruption_noise_scale"],
         stress_quantile=config["selection_stress_quantile"],
-        selection_sensitivity_top_k=config["selection_sensitivity_top_k"],
+        selection_sensitivity_top_k=top_k,
         metric=config["robust_validation_metric"],
         calibration_mode=config["drmv_calibration_mode"],
         objective_mode=config["drmv_objective_mode"],
         rebalance_date=config.get("rebalance_date"),
+        target_budget=target_budget,
+    )
+
+
+def always_eligible_drmv_regularized_strategy(
+    train_returns: pd.DataFrame,
+    val_returns: pd.DataFrame,
+    previous_weights: pd.Series | None,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Always-eligible DRMV regularized min-variance strategy."""
+
+    return _run_drmv_tuning(
+        train_returns=train_returns,
+        val_returns=val_returns,
+        previous_weights=previous_weights,
+        config=config,
         target_budget=1.0,
     )
 
@@ -158,26 +193,12 @@ def trend_12m_drmv_regularized_strategy(
     eligible_assets = eligible[eligible].index
 
     if len(eligible_assets) == 0:
-        zero_weights = pd.Series(0.0, index=history.columns, name="weight")
-        return {
-            "weights": zero_weights,
-            "status": "all_cash_trend",
-            "objective_value": 0.0,
-            "forecast_vol": 0.0,
-            "expected_return": 0.0,
-        }
+        return _all_cash_result(history.columns)
 
     budget_ref = float(w_ref.loc[eligible_assets].sum())
     effective_budget = min(budget_ref, upper_bound * len(eligible_assets))
     if effective_budget <= 1e-8:
-        zero_weights = pd.Series(0.0, index=history.columns, name="weight")
-        return {
-            "weights": zero_weights,
-            "status": "all_cash_trend",
-            "objective_value": 0.0,
-            "forecast_vol": 0.0,
-            "expected_return": 0.0,
-        }
+        return _all_cash_result(history.columns)
 
     if len(eligible_assets) == 1:
         single_asset = eligible_assets[0]
@@ -193,40 +214,14 @@ def trend_12m_drmv_regularized_strategy(
         }
 
     prev_sub = previous_weights.reindex(eligible_assets).fillna(0.0) if previous_weights is not None else None
-    sub_result = selection.tune_drmv_regularized_min_variance(
+    sub_result = _run_drmv_tuning(
         train_returns=train_returns[eligible_assets],
         val_returns=val_returns[eligible_assets],
-        delta_grid=config["drmv_delta_grid"],
-        alpha_bar_scale_grid=config["drmv_alpha_bar_scale_grid"],
-        covariance_methods=config["drmv_covariance_methods"],
-        bounds=bounds,
         previous_weights=prev_sub,
-        turnover_penalty=config["turnover_penalty"],
-        p_norm=config["drmv_p_norm"],
-        target_method=config["drmv_target_method"],
-        target_scale=config["drmv_target_scale"],
-        target_quantile=config["target_return_quantile"],
-        fixed_target_return=config["fixed_target_return"],
-        alpha_bar_rule=config["drmv_alpha_bar_rule"],
-        selection_turnover_penalty_weight=config["selection_turnover_penalty_weight"],
-        selection_risk_gap_penalty_weight=config["selection_risk_gap_penalty_weight"],
-        selection_constraint_penalty_weight=config["selection_constraint_penalty_weight"],
-        selection_fallback_penalty_weight=config["selection_fallback_penalty_weight"],
-        selection_sensitivity_penalty_weight=config["selection_sensitivity_penalty_weight"],
-        selection_corruption_penalty_weight=config["selection_corruption_penalty_weight"],
-        selection_stress_penalty_weight=config["selection_stress_penalty_weight"],
-        selection_concentration_penalty_weight=config["selection_concentration_penalty_weight"],
-        selection_drawdown_penalty_weight=config["selection_drawdown_penalty_weight"],
-        mean_perturbation_scale=config["selection_mean_perturbation_scale"],
-        covariance_perturbation_scale=config["selection_covariance_perturbation_scale"],
-        corruption_noise_scale=config["selection_corruption_noise_scale"],
-        stress_quantile=config["selection_stress_quantile"],
-        selection_sensitivity_top_k=min(int(config["selection_sensitivity_top_k"]), len(eligible_assets)),
-        metric=config["robust_validation_metric"],
-        calibration_mode=config["drmv_calibration_mode"],
-        objective_mode=config["drmv_objective_mode"],
-        rebalance_date=config.get("rebalance_date"),
+        config=config,
+        bounds=bounds,
         target_budget=effective_budget,
+        sensitivity_top_k=min(int(config["selection_sensitivity_top_k"]), len(eligible_assets)),
     )
     full_weights = sub_result["weights"].reindex(history.columns).fillna(0.0).rename("weight")
     sub_result["weights"] = full_weights
@@ -242,13 +237,7 @@ def cash_tbill_only_strategy(
     """100% T-bill cash sleeve (0% risky ETF allocation)."""
 
     cols = val_returns.columns if not val_returns.empty else train_returns.columns
-    return {
-        "weights": pd.Series(0.0, index=cols, name="weight"),
-        "status": "cash_only",
-        "objective_value": 0.0,
-        "forecast_vol": 0.0,
-        "expected_return": 0.0,
-    }
+    return _all_cash_result(cols, status="cash_only")
 
 
 def static_60_40_spy_ief_strategy(

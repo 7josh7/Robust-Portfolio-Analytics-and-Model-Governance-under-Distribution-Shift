@@ -96,7 +96,6 @@ class BacktestConfig:
     trend_lookback_days: int = 252
     trend_skip_days: int = 0
     trend_threshold: float = 0.0
-    trend_vol_lookback_days: int = 63
     experiment_spec: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
