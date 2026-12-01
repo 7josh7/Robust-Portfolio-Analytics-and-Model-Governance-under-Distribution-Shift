@@ -87,6 +87,13 @@ class BacktestConfig:
     wasserstein_proxy_radius_grid: list[float] = field(
         default_factory=lambda: [0.0, 1e-4, 2.5e-4, 5e-4, 1e-3, 2.5e-3, 5e-3, 1e-2, 2e-2]
     )
+    execution_mode: str = "realistic"
+    drift_weights: bool = True
+    execution_lag_days: int = 1
+    allow_cash_sleeve: bool = True
+    cash_data_path: str | None = None
+    point_in_time_universe: bool = False
+    min_asset_history_days: int = 504
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
