@@ -1,0 +1,88 @@
+{
+  "run_timestamp_utc": "2026-12-01T21:45:20Z",
+  "ticket": "#6",
+  "command": "python scripts/run_frozen_2x2.py",
+  "configs": {
+    "2016_2025": {
+      "path": "configs/frozen_2x2_2016_2025.yaml",
+      "config_hash": "4c4348d0cb1167b5",
+      "config_start": "2012-01-01",
+      "config_end": "2025-12-31",
+      "oos_start": "2016-01-08",
+      "oos_end": "2025-12-31",
+      "oos_trading_days": 2510,
+      "first_rebalance_date": "2016-01-07",
+      "last_rebalance_date": "2025-12-15",
+      "rebalance_count": 120
+    },
+    "2007_2015_apr": {
+      "path": "configs/frozen_2x2_2007_2015.yaml",
+      "config_hash": "01550f4343607af5",
+      "config_start": "2003-01-01",
+      "config_end": "2015-12-31",
+      "oos_start": "2007-04-10",
+      "oos_end": "2015-12-31",
+      "oos_trading_days": 2200,
+      "first_rebalance_date": "2007-04-09",
+      "last_rebalance_date": "2015-12-08",
+      "rebalance_count": 105
+    },
+    "2007_2015_full": {
+      "oos_start": "2007-01-08",
+      "oos_end": "2015-12-31",
+      "oos_trading_days": 2263,
+      "rebalance_count": 108
+    },
+    "2011_2015_balanced": {
+      "oos_start": "2011-05-09",
+      "oos_end": "2015-12-31",
+      "oos_trading_days": 1171,
+      "rebalance_count": 56
+    }
+  },
+  "dataset_checksums_verified": {
+    "etf_prices_2003_2025.parquet": "7fc741fba0dc887b3694e844df926e7824c62df37af386d563e68bbfd60d7fbd",
+    "tbill_daily_2003_2025.parquet": "987ae28b224680976e72d732f8a54ab5e3655d1bed7c7921a46faff0843420c2"
+  },
+  "sleeve_definitions": {
+    "equity": [
+      "SPY",
+      "QQQ",
+      "IWM",
+      "EFA",
+      "EEM"
+    ],
+    "duration": [
+      "TLT",
+      "IEF"
+    ],
+    "credit": [
+      "LQD",
+      "HYG"
+    ],
+    "real_assets": [
+      "GLD",
+      "DBC",
+      "VNQ"
+    ],
+    "fixed_income_spec_section_5_1": [
+      "TLT",
+      "IEF",
+      "LQD"
+    ]
+  },
+  "cvar_21d_definition": "Rolling 21-trading-day (1-month) compounded net return 95% Expected Shortfall (alpha=0.05); non-overlapping 21-day ES also reported as cvar_5pct_21d_nonoverlap.",
+  "truncation_invariance_check": {
+    "passed": true,
+    "slice_days": 1140,
+    "truncated_days": 60,
+    "matched_oos_days": 71,
+    "max_abs_daily_return_diff": 0.0,
+    "max_abs_weight_diff": 0.0
+  },
+  "trial_log_counts": {
+    "total_rows": 90,
+    "phase1_audit_rows": 58,
+    "phase3_2x2_rows": 32
+  }
+}

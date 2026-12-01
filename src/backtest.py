@@ -65,7 +65,7 @@ def apply_execution_controls(
 
     aligned_previous = previous_weights.reindex(proposed_weights.index).fillna(0.0)
     proposed_turnover = float((proposed_weights - aligned_previous).abs().sum())
-    if proposed_turnover <= no_trade_band_l1:
+    if no_trade_band_l1 > 0.0 and proposed_turnover <= no_trade_band_l1:
         return {
             "weights": aligned_previous.rename("weight"),
             "proposed_turnover": proposed_turnover,
