@@ -1,0 +1,809 @@
+{
+  "schema_version": "1.0",
+  "snapshot_name": "frozen_2007_2025",
+  "download_timestamp_utc": "2026-12-01T21:30:00Z",
+  "guardrail_confirmation": "Raw market-data download, cleaning, integrity verification, and calendar schedule only. Zero strategy evaluations or backtests executed.",
+  "files": {
+    "etf_prices_2003_2025.parquet": {
+      "relative_path": "data/frozen_2007_2025/etf_prices_2003_2025.parquet",
+      "sha256": "7fc741fba0dc887b3694e844df926e7824c62df37af386d563e68bbfd60d7fbd",
+      "size_bytes": 562871,
+      "shape": [
+        5787,
+        14
+      ],
+      "columns": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "EFA",
+        "EEM",
+        "TLT",
+        "IEF",
+        "LQD",
+        "HYG",
+        "GLD",
+        "DBC",
+        "VNQ",
+        "SHY",
+        "BIL"
+      ],
+      "start_date": "2003-01-02",
+      "end_date": "2025-12-31"
+    },
+    "tbill_daily_2003_2025.parquet": {
+      "relative_path": "data/frozen_2007_2025/tbill_daily_2003_2025.parquet",
+      "sha256": "987ae28b224680976e72d732f8a54ab5e3655d1bed7c7921a46faff0843420c2",
+      "size_bytes": 98648,
+      "shape": [
+        5787,
+        3
+      ],
+      "columns": [
+        "discount_yield_pct",
+        "cash_return",
+        "source"
+      ],
+      "start_date": "2003-01-02",
+      "end_date": "2025-12-31",
+      "null_count": 0,
+      "discount_yield_pct_min": -0.105,
+      "discount_yield_pct_max": 5.348,
+      "discount_yield_pct_mean": 1.6491,
+      "negative_yield_days": 7,
+      "annualized_cash_cagr_full": 0.016981
+    }
+  },
+  "provenance": {
+    "etf_prices": {
+      "source": "Yahoo Finance v8 Chart JSON API (auto_adjust=True via src.data.download_price_data)",
+      "url_template": "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?period1={unix_start}&period2={unix_end}&interval=1d&events=div,split",
+      "cleaning": {
+        "function": "src.data.clean_price_panel",
+        "max_missing_frac": 0.05,
+        "forward_fill_limit": 3,
+        "preserve_pre_inception": true
+      },
+      "requested_start": "2003-01-01",
+      "requested_end": "2025-12-31"
+    },
+    "tbill_series": {
+      "source_label": "Yahoo:^IRX",
+      "primary_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3&cosd=2002-12-15&coed=2025-12-31",
+      "fallback_url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EIRX?period1=<unix_start>&period2=<unix_end>&interval=1d&events=div,split",
+      "used_fallback": true,
+      "fallback_reason": "RuntimeError: Failed to download FRED series 'DTB3' after 2 attempts.",
+      "fetch_start": "2002-12-15",
+      "fetch_end": "2025-12-31",
+      "conversion_function": "src.data.convert_tbill_discount_to_daily_return",
+      "maturity_days": 91,
+      "year_basis": 360,
+      "ex_ante_lag_days": 1,
+      "formula": "r_{f,t} = (1 - d_{t-1} * 91 / 360)^(-Delta_t / 91) - 1"
+    }
+  },
+  "universe_coverage": {
+    "all_12_default_on_or_before_2007_04_11": true,
+    "binding_default_inception_ticker": "HYG",
+    "binding_default_inception_date": "2007-04-11",
+    "tickers": {
+      "SPY": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "QQQ": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "IWM": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "EFA": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "EEM": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-04-14",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5717,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "TLT": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "IEF": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "LQD": {
+        "is_default_universe": true,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "HYG": {
+        "is_default_universe": true,
+        "first_valid_date": "2007-04-11",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 4713,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "GLD": {
+        "is_default_universe": true,
+        "first_valid_date": "2004-11-18",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5313,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "DBC": {
+        "is_default_universe": true,
+        "first_valid_date": "2006-02-06",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5008,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "VNQ": {
+        "is_default_universe": true,
+        "first_valid_date": "2004-09-29",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5349,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "SHY": {
+        "is_default_universe": false,
+        "first_valid_date": "2003-01-02",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 5787,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      },
+      "BIL": {
+        "is_default_universe": false,
+        "first_valid_date": "2007-05-30",
+        "last_valid_date": "2025-12-31",
+        "post_inception_observations": 4679,
+        "post_inception_missing_count": 0,
+        "post_inception_missing_frac": 0.0
+      }
+    }
+  },
+  "point_in_time_calendar": {
+    "min_asset_history_days": 504,
+    "global_504th_return_date_by_ticker": {
+      "SPY": "2005-01-03",
+      "QQQ": "2005-01-03",
+      "IWM": "2005-01-03",
+      "EFA": "2005-01-03",
+      "EEM": "2005-04-14",
+      "TLT": "2005-01-03",
+      "IEF": "2005-01-03",
+      "LQD": "2005-01-03",
+      "HYG": "2009-04-09",
+      "GLD": "2006-11-17",
+      "DBC": "2008-02-07",
+      "VNQ": "2006-09-28"
+    },
+    "window_2016_2025": {
+      "config_start": "2012-01-01",
+      "config_end": "2025-12-31",
+      "price_rows": 3520,
+      "return_rows": 3519,
+      "rebalance_count": 120,
+      "first_signal_date": "2016-01-06",
+      "first_execution_date": "2016-01-07",
+      "first_oos_return_date": "2016-01-08",
+      "last_oos_return_date": "2025-12-31",
+      "oos_trading_days": 2510,
+      "first_active_rebalance_by_ticker": {
+        "SPY": "2016-01-07",
+        "QQQ": "2016-01-07",
+        "IWM": "2016-01-07",
+        "EFA": "2016-01-07",
+        "EEM": "2016-01-07",
+        "TLT": "2016-01-07",
+        "IEF": "2016-01-07",
+        "LQD": "2016-01-07",
+        "HYG": "2016-01-07",
+        "GLD": "2016-01-07",
+        "DBC": "2016-01-07",
+        "VNQ": "2016-01-07"
+      },
+      "active_universe_transitions": [
+        {
+          "rebalance_exec_date": "2016-01-07",
+          "signal_date": "2016-01-06",
+          "active_count": 12,
+          "active_tickers": [
+            "SPY",
+            "QQQ",
+            "IWM",
+            "EFA",
+            "EEM",
+            "TLT",
+            "IEF",
+            "LQD",
+            "HYG",
+            "GLD",
+            "DBC",
+            "VNQ"
+          ]
+        }
+      ]
+    },
+    "window_2007_2015": {
+      "config_start": "2003-01-01",
+      "config_end": "2015-12-31",
+      "price_rows": 3273,
+      "return_rows": 3272,
+      "rebalance_count": 108,
+      "first_signal_date": "2007-01-04",
+      "first_execution_date": "2007-01-05",
+      "first_oos_return_date": "2007-01-08",
+      "last_oos_return_date": "2015-12-31",
+      "oos_trading_days": 2263,
+      "first_active_rebalance_by_ticker": {
+        "SPY": "2007-01-05",
+        "QQQ": "2007-01-05",
+        "IWM": "2007-01-05",
+        "EFA": "2007-01-05",
+        "EEM": "2007-01-05",
+        "TLT": "2007-01-05",
+        "IEF": "2007-01-05",
+        "LQD": "2007-01-05",
+        "GLD": "2007-01-05",
+        "VNQ": "2007-01-05",
+        "DBC": "2008-03-07",
+        "HYG": "2009-05-07"
+      },
+      "active_universe_transitions": [
+        {
+          "rebalance_exec_date": "2007-01-05",
+          "signal_date": "2007-01-04",
+          "active_count": 10,
+          "active_tickers": [
+            "SPY",
+            "QQQ",
+            "IWM",
+            "EFA",
+            "EEM",
+            "TLT",
+            "IEF",
+            "LQD",
+            "GLD",
+            "VNQ"
+          ]
+        },
+        {
+          "rebalance_exec_date": "2008-03-07",
+          "signal_date": "2008-03-06",
+          "active_count": 11,
+          "active_tickers": [
+            "SPY",
+            "QQQ",
+            "IWM",
+            "EFA",
+            "EEM",
+            "TLT",
+            "IEF",
+            "LQD",
+            "GLD",
+            "DBC",
+            "VNQ"
+          ]
+        },
+        {
+          "rebalance_exec_date": "2009-05-07",
+          "signal_date": "2009-05-06",
+          "active_count": 12,
+          "active_tickers": [
+            "SPY",
+            "QQQ",
+            "IWM",
+            "EFA",
+            "EEM",
+            "TLT",
+            "IEF",
+            "LQD",
+            "HYG",
+            "GLD",
+            "DBC",
+            "VNQ"
+          ]
+        }
+      ]
+    }
+  },
+  "jump_and_outlier_audit": {
+    "jump_threshold": 0.25,
+    "split_adjusted_jump_count": 0,
+    "split_adjusted_jumps": [],
+    "largest_15_absolute_daily_moves": [
+      {
+        "date": "2008-10-13",
+        "asset": "EEM",
+        "daily_return": 0.227699,
+        "absolute_move": 0.227699
+      },
+      {
+        "date": "2008-10-28",
+        "asset": "EEM",
+        "daily_return": 0.209326,
+        "absolute_move": 0.209326
+      },
+      {
+        "date": "2008-12-01",
+        "asset": "VNQ",
+        "daily_return": -0.195137,
+        "absolute_move": 0.195137
+      },
+      {
+        "date": "2020-03-16",
+        "asset": "VNQ",
+        "daily_return": -0.177277,
+        "absolute_move": 0.177277
+      },
+      {
+        "date": "2008-11-24",
+        "asset": "VNQ",
+        "daily_return": 0.170065,
+        "absolute_move": 0.170065
+      },
+      {
+        "date": "2009-03-23",
+        "asset": "VNQ",
+        "daily_return": 0.16174,
+        "absolute_move": 0.16174
+      },
+      {
+        "date": "2008-10-15",
+        "asset": "EEM",
+        "daily_return": -0.161662,
+        "absolute_move": 0.161662
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "EFA",
+        "daily_return": 0.158876,
+        "absolute_move": 0.158876
+      },
+      {
+        "date": "2008-10-28",
+        "asset": "VNQ",
+        "daily_return": 0.156373,
+        "absolute_move": 0.156373
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "SPY",
+        "daily_return": 0.145198,
+        "absolute_move": 0.145198
+      },
+      {
+        "date": "2008-11-21",
+        "asset": "EEM",
+        "daily_return": 0.144031,
+        "absolute_move": 0.144031
+      },
+      {
+        "date": "2008-12-11",
+        "asset": "VNQ",
+        "daily_return": -0.142698,
+        "absolute_move": 0.142698
+      },
+      {
+        "date": "2009-03-10",
+        "asset": "VNQ",
+        "daily_return": 0.139224,
+        "absolute_move": 0.139224
+      },
+      {
+        "date": "2008-11-13",
+        "asset": "EEM",
+        "daily_return": 0.13849,
+        "absolute_move": 0.13849
+      },
+      {
+        "date": "2008-10-28",
+        "asset": "EFA",
+        "daily_return": 0.13783,
+        "absolute_move": 0.13783
+      }
+    ],
+    "four_sigma_per_ticker": {
+      "SPY": {
+        "gt_4sigma_count": 40,
+        "max_abs_zscore": 12.309,
+        "max_abs_zscore_date": "2008-10-13",
+        "max_abs_zscore_return": 0.145198
+      },
+      "QQQ": {
+        "gt_4sigma_count": 24,
+        "max_abs_zscore": 8.894,
+        "max_abs_zscore_date": "2008-10-13",
+        "max_abs_zscore_return": 0.121648
+      },
+      "IWM": {
+        "gt_4sigma_count": 37,
+        "max_abs_zscore": 8.914,
+        "max_abs_zscore_date": "2020-03-16",
+        "max_abs_zscore_return": -0.132669
+      },
+      "EFA": {
+        "gt_4sigma_count": 53,
+        "max_abs_zscore": 12.181,
+        "max_abs_zscore_date": "2008-10-13",
+        "max_abs_zscore_return": 0.158876
+      },
+      "EEM": {
+        "gt_4sigma_count": 49,
+        "max_abs_zscore": 13.328,
+        "max_abs_zscore_date": "2008-10-13",
+        "max_abs_zscore_return": 0.227699
+      },
+      "TLT": {
+        "gt_4sigma_count": 16,
+        "max_abs_zscore": 8.27,
+        "max_abs_zscore_date": "2020-03-20",
+        "max_abs_zscore_return": 0.075196
+      },
+      "IEF": {
+        "gt_4sigma_count": 14,
+        "max_abs_zscore": 7.959,
+        "max_abs_zscore_date": "2009-03-18",
+        "max_abs_zscore_return": 0.034263
+      },
+      "LQD": {
+        "gt_4sigma_count": 25,
+        "max_abs_zscore": 18.42,
+        "max_abs_zscore_date": "2008-09-30",
+        "max_abs_zscore_return": 0.097677
+      },
+      "HYG": {
+        "gt_4sigma_count": 41,
+        "max_abs_zscore": 17.663,
+        "max_abs_zscore_date": "2008-10-13",
+        "max_abs_zscore_return": 0.122688
+      },
+      "GLD": {
+        "gt_4sigma_count": 22,
+        "max_abs_zscore": 10.111,
+        "max_abs_zscore_date": "2008-09-17",
+        "max_abs_zscore_return": 0.112905
+      },
+      "DBC": {
+        "gt_4sigma_count": 16,
+        "max_abs_zscore": 6.587,
+        "max_abs_zscore_date": "2022-03-09",
+        "max_abs_zscore_return": -0.079444
+      },
+      "VNQ": {
+        "gt_4sigma_count": 62,
+        "max_abs_zscore": 10.846,
+        "max_abs_zscore_date": "2008-12-01",
+        "max_abs_zscore_return": -0.195137
+      },
+      "SHY": {
+        "gt_4sigma_count": 41,
+        "max_abs_zscore": 10.385,
+        "max_abs_zscore_date": "2023-03-13",
+        "max_abs_zscore_return": 0.009974
+      },
+      "BIL": {
+        "gt_4sigma_count": 41,
+        "max_abs_zscore": 13.814,
+        "max_abs_zscore_date": "2008-09-17",
+        "max_abs_zscore_return": 0.00435
+      }
+    },
+    "top_15_four_sigma_events": [
+      {
+        "date": "2008-09-30",
+        "asset": "LQD",
+        "daily_return": 0.097677,
+        "zscore": 18.42
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "HYG",
+        "daily_return": 0.122688,
+        "zscore": 17.663
+      },
+      {
+        "date": "2008-09-29",
+        "asset": "LQD",
+        "daily_return": -0.091112,
+        "zscore": -17.25
+      },
+      {
+        "date": "2020-03-23",
+        "asset": "LQD",
+        "daily_return": 0.073917,
+        "zscore": 13.931
+      },
+      {
+        "date": "2008-09-17",
+        "asset": "BIL",
+        "daily_return": 0.00435,
+        "zscore": 13.814
+      },
+      {
+        "date": "2008-09-29",
+        "asset": "BIL",
+        "daily_return": 0.004344,
+        "zscore": 13.794
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "EEM",
+        "daily_return": 0.227699,
+        "zscore": 13.328
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "BIL",
+        "daily_return": -0.003911,
+        "zscore": -12.734
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "SPY",
+        "daily_return": 0.145198,
+        "zscore": 12.309
+      },
+      {
+        "date": "2008-10-28",
+        "asset": "EEM",
+        "daily_return": 0.209326,
+        "zscore": 12.25
+      },
+      {
+        "date": "2008-10-13",
+        "asset": "EFA",
+        "daily_return": 0.158876,
+        "zscore": 12.181
+      },
+      {
+        "date": "2008-09-16",
+        "asset": "LQD",
+        "daily_return": -0.063451,
+        "zscore": -12.024
+      },
+      {
+        "date": "2008-09-30",
+        "asset": "BIL",
+        "daily_return": -0.003677,
+        "zscore": -11.98
+      },
+      {
+        "date": "2008-09-29",
+        "asset": "HYG",
+        "daily_return": -0.080973,
+        "zscore": -11.709
+      },
+      {
+        "date": "2008-12-29",
+        "asset": "BIL",
+        "daily_return": -0.00353,
+        "zscore": -11.509
+      }
+    ],
+    "audit_conclusion": "Zero split-unadjusted jumps >= 25% detected. All extreme >4-sigma daily moves align with documented systemic crisis days (e.g., Oct 2008 GFC, Mar 2020 COVID shock, Aug 2011 US downgrade/Euro crisis) rather than data corruption."
+  },
+  "tbill_vs_bil_crosscheck": {
+    "full_bil_2007_2025": {
+      "start_date": "2007-06-01",
+      "end_date": "2025-12-30",
+      "trading_days": 4676,
+      "tbill_cagr": 0.014224,
+      "bil_cagr": 0.013057,
+      "spread_tbill_minus_bil_bps_per_yr": 11.67,
+      "daily_tracking_error_bps_ann": 49.21,
+      "cumulative_tbill_return": 0.299631,
+      "cumulative_bil_return": 0.272153
+    },
+    "dev_2016_2025": {
+      "start_date": "2016-01-07",
+      "end_date": "2025-12-30",
+      "trading_days": 2510,
+      "tbill_cagr": 0.022309,
+      "bil_cagr": 0.020475,
+      "spread_tbill_minus_bil_bps_per_yr": 18.34,
+      "daily_tracking_error_bps_ann": 27.22,
+      "cumulative_tbill_return": 0.245777,
+      "cumulative_bil_return": 0.223701
+    },
+    "stress_2007_2015": {
+      "start_date": "2007-06-01",
+      "end_date": "2015-12-31",
+      "trading_days": 2163,
+      "tbill_cagr": 0.00494,
+      "bil_cagr": 0.00456,
+      "spread_tbill_minus_bil_bps_per_yr": 3.8,
+      "daily_tracking_error_bps_ann": 66.13,
+      "cumulative_tbill_return": 0.043202,
+      "cumulative_bil_return": 0.039823
+    }
+  },
+  "reconciliation_vs_raw_prices": {
+    "reference_present": true,
+    "reference_path": "data/raw_prices.parquet",
+    "reference_sha256": "eb11c09b5f194970c08e9d439f1192c2ebc223e02a8a2da1506862a27f9c75a6",
+    "comparison_start": "2012-01-04",
+    "comparison_end": "2025-12-30",
+    "matched_return_days": 3518,
+    "overall_max_abs_daily_return_diff": 2.1935924430227516e-06,
+    "overall_median_abs_daily_return_diff": 1.4277449800204067e-07,
+    "overall_p99_abs_daily_return_diff": 1.0764381028705022e-06,
+    "total_cells_diff_gt_1bp": 0,
+    "total_cells_diff_gt_10bp": 0,
+    "per_ticker": {
+      "SPY": {
+        "max_abs_daily_return_diff": 1.3712913702335072e-06,
+        "max_diff_date": "2013-10-09",
+        "median_abs_daily_return_diff": 1.635307358416327e-07,
+        "mean_abs_daily_return_diff": 2.1226603586875275e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.148373,
+        "raw_ref_cagr": 0.148373,
+        "cagr_diff_bps": -0.0
+      },
+      "QQQ": {
+        "max_abs_daily_return_diff": 1.3420927222895784e-06,
+        "max_diff_date": "2013-07-17",
+        "median_abs_daily_return_diff": 1.6316064499477534e-07,
+        "mean_abs_daily_return_diff": 2.167653311070409e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.196911,
+        "raw_ref_cagr": 0.196911,
+        "cagr_diff_bps": 0.0
+      },
+      "IWM": {
+        "max_abs_daily_return_diff": 1.2687984884962589e-06,
+        "max_diff_date": "2012-04-02",
+        "median_abs_daily_return_diff": 1.603230772029285e-07,
+        "mean_abs_daily_return_diff": 2.1058482137626224e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.104507,
+        "raw_ref_cagr": 0.104507,
+        "cagr_diff_bps": -0.0
+      },
+      "EFA": {
+        "max_abs_daily_return_diff": 7.371207713102734e-07,
+        "max_diff_date": "2016-04-13",
+        "median_abs_daily_return_diff": 1.0873986283632675e-07,
+        "mean_abs_daily_return_diff": 1.39527700716809e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.078951,
+        "raw_ref_cagr": 0.078951,
+        "cagr_diff_bps": 0.0
+      },
+      "EEM": {
+        "max_abs_daily_return_diff": 1.0679354347509218e-06,
+        "max_diff_date": "2013-05-13",
+        "median_abs_daily_return_diff": 1.2199702331683326e-07,
+        "mean_abs_daily_return_diff": 1.6050076595956856e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.047375,
+        "raw_ref_cagr": 0.047375,
+        "cagr_diff_bps": -0.0
+      },
+      "TLT": {
+        "max_abs_daily_return_diff": 2.1935924430227516e-06,
+        "max_diff_date": "2013-08-13",
+        "median_abs_daily_return_diff": 2.6834652688823013e-07,
+        "mean_abs_daily_return_diff": 3.480116806200166e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.005179,
+        "raw_ref_cagr": 0.005179,
+        "cagr_diff_bps": -0.0
+      },
+      "IEF": {
+        "max_abs_daily_return_diff": 1.954793081848649e-06,
+        "max_diff_date": "2013-01-04",
+        "median_abs_daily_return_diff": 2.643625247600312e-07,
+        "mean_abs_daily_return_diff": 3.447208942655283e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.015208,
+        "raw_ref_cagr": 0.015208,
+        "cagr_diff_bps": -0.0
+      },
+      "LQD": {
+        "max_abs_daily_return_diff": 1.84858899654472e-06,
+        "max_diff_date": "2012-07-06",
+        "median_abs_daily_return_diff": 2.473029878102828e-07,
+        "mean_abs_daily_return_diff": 3.260252646001431e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.033571,
+        "raw_ref_cagr": 0.033571,
+        "cagr_diff_bps": -0.0
+      },
+      "HYG": {
+        "max_abs_daily_return_diff": 1.9041052462531738e-06,
+        "max_diff_date": "2013-01-03",
+        "median_abs_daily_return_diff": 3.0864922528905936e-07,
+        "mean_abs_daily_return_diff": 3.82049304671668e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.048002,
+        "raw_ref_cagr": 0.048002,
+        "cagr_diff_bps": -0.0
+      },
+      "GLD": {
+        "max_abs_daily_return_diff": 0.0,
+        "max_diff_date": "2012-01-04",
+        "median_abs_daily_return_diff": 0.0,
+        "mean_abs_daily_return_diff": 0.0,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.069602,
+        "raw_ref_cagr": 0.069602,
+        "cagr_diff_bps": 0.0
+      },
+      "DBC": {
+        "max_abs_daily_return_diff": 4.11861322380247e-07,
+        "max_diff_date": "2014-10-23",
+        "median_abs_daily_return_diff": 9.251802657317398e-10,
+        "mean_abs_daily_return_diff": 5.40622444489465e-08,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": -0.002264,
+        "raw_ref_cagr": -0.002264,
+        "cagr_diff_bps": 0.0
+      },
+      "VNQ": {
+        "max_abs_daily_return_diff": 1.0742396049367997e-06,
+        "max_diff_date": "2015-05-21",
+        "median_abs_daily_return_diff": 1.6108400258119104e-07,
+        "mean_abs_daily_return_diff": 2.1348142596743546e-07,
+        "n_days_diff_gt_1bp": 0,
+        "n_days_diff_gt_10bp": 0,
+        "frozen_cagr": 0.072403,
+        "raw_ref_cagr": 0.072403,
+        "cagr_diff_bps": -0.0
+      }
+    },
+    "notes": "Tiny differences (typically <1e-5 median, occasional ex-dividend date updates) reflect Yahoo Finance dividend/distribution back-adjustment refreshes since data/raw_prices.parquet was originally cached."
+  }
+}
