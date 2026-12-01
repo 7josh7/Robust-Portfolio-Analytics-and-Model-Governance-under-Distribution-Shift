@@ -49,6 +49,7 @@ class _DrmvDppProgram:
     alpha_bar: cp.Parameter
     previous_weights: cp.Parameter
     turnover_penalty: cp.Parameter
+    target_budget: cp.Parameter
 
 
 def _selection_turnover(weights: pd.Series, previous_weights: pd.Series | None) -> float:
@@ -152,10 +153,11 @@ def _build_drmv_dpp_program(
     alpha_bar = cp.Parameter(value=0.0)
     previous_weights = cp.Parameter(n_assets, value=np.zeros(n_assets))
     turnover_penalty = cp.Parameter(nonneg=True, value=0.0)
+    target_budget = cp.Parameter(nonneg=True, value=1.0)
 
     objective = cp.norm(covariance_factor @ w, 2) + sqrt_delta * robust_radius + turnover_penalty * cp.sum(turnover_abs)
     constraints = [
-        cp.sum(w) == 1.0,
+        cp.sum(w) == target_budget,
         w >= lower_bound,
         w <= upper_bound,
         cp.norm(w, p_norm) <= robust_radius,
@@ -175,6 +177,7 @@ def _build_drmv_dpp_program(
         alpha_bar=alpha_bar,
         previous_weights=previous_weights,
         turnover_penalty=turnover_penalty,
+        target_budget=target_budget,
     )
 
 
@@ -395,6 +398,7 @@ def solve_drmv_regularized_min_variance(
     covariance_factor: np.ndarray | None = None,
     dpp_program: _DrmvDppProgram | None = None,
     paper_mode: str = "practical_tuned_drmv",
+    target_budget: float = 1.0,
 ) -> dict[str, Any]:
     """
     Paper-aligned DR mean-variance branch with regularized volatility.
@@ -423,6 +427,7 @@ def solve_drmv_regularized_min_variance(
             previous_weights.reindex(assets).fillna(0.0).to_numpy() if previous_weights is not None else np.zeros(len(assets))
         )
         dpp_program.turnover_penalty.value = max(float(turnover_penalty), 0.0)
+        dpp_program.target_budget.value = max(float(target_budget), 0.0)
         problem = dpp_program.problem
         problem.solve(solver=solver, warm_start=True)
         w = dpp_program.weights
@@ -438,7 +443,7 @@ def solve_drmv_regularized_min_variance(
             objective += float(slack_penalty) * s
 
         mu_vector = mean_returns.reindex(assets).fillna(0.0).to_numpy()
-        constraints = [cp.sum(w) == 1.0]
+        constraints = [cp.sum(w) == float(target_budget)]
         if long_only:
             constraints.extend([w >= lower_bound, w <= upper_bound])
         if allow_slack and s is not None:
@@ -459,6 +464,7 @@ def solve_drmv_regularized_min_variance(
             previous_weights=previous_weights,
             turnover_penalty=turnover_penalty,
             solver=solver,
+            target_budget=float(target_budget),
         )
         fallback.update(
             {
@@ -489,7 +495,9 @@ def solve_drmv_regularized_min_variance(
     weights = pd.Series(np.asarray(w.value).ravel(), index=assets, name="weight")
     if long_only:
         weights = weights.clip(lower=0.0)
-    weights = weights / weights.sum()
+    w_sum = float(weights.sum())
+    if w_sum > 0:
+        weights = weights * (float(target_budget) / w_sum)
     norm_penalty = sqrt_delta * float(np.linalg.norm(weights.to_numpy(), ord=p_norm))
     realized_vol = float(np.sqrt(weights.to_numpy() @ covariance_psd @ weights.to_numpy()))
     expected_return = float(mean_returns @ weights)

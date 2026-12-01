@@ -480,3 +480,68 @@ def cost_sensitivity_table(
                 row["cash_excess_sharpe"] = cash_excess_sharpe_ratio(r, cash_returns)
             rows.append(row)
     return pd.DataFrame(rows)
+
+
+def drawdown_recovery_stats(returns: pd.Series) -> dict[str, object]:
+    """Compute max drawdown and peak-to-recovery duration in trading days."""
+
+    clean = returns.dropna()
+    if clean.empty:
+        return {"max_drawdown": np.nan, "recovery_days": np.nan, "recovered": False}
+    wealth = (1.0 + clean).cumprod()
+    running_max = wealth.cummax()
+    drawdowns = wealth / running_max - 1.0
+    worst_dd = float(drawdowns.min())
+    if worst_dd >= -1e-12:
+        return {"max_drawdown": 0.0, "recovery_days": 0.0, "recovered": True}
+    trough_date = drawdowns.idxmin()
+    peak_date = wealth.loc[:trough_date].idxmax()
+    peak_level = float(wealth.loc[peak_date])
+    post_trough = wealth.loc[trough_date:]
+    recovered_dates = post_trough[post_trough >= peak_level - 1e-12]
+    if recovered_dates.empty:
+        return {"max_drawdown": worst_dd, "recovery_days": np.nan, "recovered": False}
+    recovery_date = recovered_dates.index[0]
+    peak_pos = int(clean.index.get_loc(peak_date))
+    recovery_pos = int(clean.index.get_loc(recovery_date))
+    return {
+        "max_drawdown": worst_dd,
+        "recovery_days": float(recovery_pos - peak_pos),
+        "recovered": True,
+    }
+
+
+def rolling_annualized_returns(
+    returns: pd.Series,
+    window: int = 756,
+    periods_per_year: int = 252,
+) -> pd.Series:
+    """Compute rolling compounded annualized return over `window` trading days."""
+
+    clean = returns.dropna()
+    if len(clean) < window:
+        return pd.Series(dtype=float, name=returns.name)
+    log_sum = np.log1p(clean).rolling(window).sum()
+    return np.expm1(log_sum * (float(periods_per_year) / float(window))).rename(returns.name)
+
+
+def compute_factor_betas(
+    strategy_returns: pd.Series,
+    factor_returns: pd.DataFrame,
+    cash_returns: pd.Series | None = None,
+) -> dict[str, float]:
+    """Compute OLS regression betas of excess strategy returns on excess factor returns."""
+
+    joined = pd.concat([strategy_returns.rename("_strat"), factor_returns], axis=1, join="inner").dropna()
+    if len(joined) < 5:
+        return {col: np.nan for col in factor_returns.columns}
+    y = excess_returns(joined["_strat"], cash_returns).to_numpy(dtype=float)
+    x_cols = list(factor_returns.columns)
+    x_mat = np.column_stack(
+        [excess_returns(joined[col], cash_returns).to_numpy(dtype=float) for col in x_cols]
+    )
+    if np.allclose(np.std(y), 0.0):
+        return {col: 0.0 for col in x_cols}
+    design = np.column_stack([np.ones(len(joined)), x_mat])
+    coefs, *_ = np.linalg.lstsq(design, y, rcond=None)
+    return {col: float(coefs[idx + 1]) for idx, col in enumerate(x_cols)}
