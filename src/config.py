@@ -63,6 +63,12 @@ class BacktestConfig:
     selection_sensitivity_top_k: int = 12
     raw_data_path: str = "data/raw_prices.parquet"
     large_universe_raw_data_path: str = "data/large_universe_raw_prices.parquet"
+    cash_data_path: str = "data/cash_returns.parquet"
+    cash_source: str = "fred_dtb3"
+    execution_mode: str = "realistic"
+    drift_weights: bool = True
+    execution_lag_days: int = 1
+    allow_cash: bool = True
     refresh_data: bool = False
     large_universe_size: int = 30
     sensitivity_rebalance_samples: int = 5

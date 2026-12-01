@@ -320,9 +320,17 @@ def drmv_regime_conditioned_hmm_strategy(train_returns, val_returns, previous_we
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the robust portfolio analytics backtest.")
     parser.add_argument("--config", default="configs/base.yaml", help="Path to the YAML config file.")
+    parser.add_argument(
+        "--execution-mode",
+        choices=["realistic", "legacy"],
+        default=None,
+        help="Override execution_mode from config ('realistic' or 'legacy').",
+    )
     args = parser.parse_args()
 
     config = BacktestConfig.from_yaml(PROJECT_ROOT / args.config)
+    if args.execution_mode is not None:
+        config.execution_mode = args.execution_mode
     universe = data.DEFAULT_UNIVERSE[: config.target_universe_size]
 
     prices_raw = data.load_or_download_price_data(
@@ -336,6 +344,20 @@ def main() -> None:
     )
     prices = data.clean_price_panel(prices_raw, max_missing_frac=0.05, forward_fill_limit=3)
     bundle = data.compute_returns(prices)
+
+    cash_returns = None
+    if config.execution_mode == "realistic" and config.allow_cash:
+        try:
+            raw_cash = data.load_or_download_cash_returns(
+                start=config.start_date,
+                end=config.end_date,
+                raw_data_path=PROJECT_ROOT / config.cash_data_path,
+                source=config.cash_source,
+                refresh=config.refresh_data,
+            )
+            cash_returns = data.align_cash_returns(raw_cash, bundle.simple_returns.index)
+        except Exception as exc:
+            print(f"Warning: could not load cash returns ({exc}); proceeding without dated cash series.")
 
     strategies = {
         "equal_weight": equal_weight_strategy,
@@ -351,12 +373,13 @@ def main() -> None:
         "drmv_regime_covariance_min_var_hmm": drmv_regime_covariance_hmm_strategy,
         "drmv_regime_conditioned_min_var_hmm": drmv_regime_conditioned_hmm_strategy,
     }
-    artifacts = backtest.run_rolling_backtest(bundle.simple_returns, strategies, config)
+    artifacts = backtest.run_rolling_backtest(bundle.simple_returns, strategies, config, cash_returns=cash_returns)
     summary = backtest.summarize_backtest(
         daily_returns=artifacts["daily_returns"],
         gross_daily_returns=artifacts["gross_daily_returns"],
         weights_history=artifacts["weights_history"],
         rebalance_results=artifacts["rebalance_results"],
+        cash_returns=cash_returns,
     )
 
     output_dir = PROJECT_ROOT / "outputs" / "cli_run"
