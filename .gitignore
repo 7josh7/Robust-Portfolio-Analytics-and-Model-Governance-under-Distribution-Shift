@@ -11,3 +11,6 @@ outputs/
 data/raw_prices.parquet
 data/large_universe_raw_prices.parquet
 paper - Shortcut*
+.env
+.env.*
+.worktrees/
