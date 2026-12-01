@@ -1,0 +1,33 @@
+{
+  "run_timestamp_utc": "2026-12-01T22:01:48Z",
+  "ticket": "#7",
+  "command": "python scripts/run_phase3_sensitivity_and_inference.py",
+  "elapsed_seconds": 971.02,
+  "bootstrap_settings": {
+    "n_boot": 2000,
+    "avg_block": 21.0,
+    "seed": 7,
+    "ci": 0.95
+  },
+  "dataset_checksums_verified": {
+    "etf_prices_2003_2025.parquet": "7fc741fba0dc887b3694e844df926e7824c62df37af386d563e68bbfd60d7fbd",
+    "tbill_daily_2003_2025.parquet": "987ae28b224680976e72d732f8a54ab5e3655d1bed7c7921a46faff0843420c2"
+  },
+  "trial_counts": {
+    "total_trials": 256,
+    "phase1_audit_trials": 58,
+    "phase3_2x2_trials": 32,
+    "phase3_sensitivity_trials": 166,
+    "trials_2016_2025": 149,
+    "trials_2007_2015_apr": 91
+  },
+  "output_row_counts": {
+    "cost_slippage_sensitivity.csv": 144,
+    "execution_overlay_no_trade_band.csv": 24,
+    "parameter_and_lag_sensitivity.csv": 80,
+    "stress_windows_summary.csv": 72,
+    "paired_bootstrap_inference.csv": 32,
+    "deflated_sharpe_summary.csv": 16,
+    "full_trial_log.csv": 256
+  }
+}
