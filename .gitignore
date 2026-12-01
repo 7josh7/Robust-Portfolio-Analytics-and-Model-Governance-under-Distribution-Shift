@@ -10,6 +10,8 @@ env/
 outputs/
 data/raw_prices.parquet
 data/large_universe_raw_prices.parquet
+data/prices_2007_2025.parquet
+data/cash_returns_2007_2025.parquet
 paper - Shortcut*
 .env
 .env.*

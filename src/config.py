@@ -93,6 +93,11 @@ class BacktestConfig:
     wasserstein_proxy_radius_grid: list[float] = field(
         default_factory=lambda: [0.0, 1e-4, 2.5e-4, 5e-4, 1e-3, 2.5e-3, 5e-3, 1e-2, 2e-2]
     )
+    trend_lookback_days: int = 252
+    trend_skip_days: int = 0
+    trend_threshold: float = 0.0
+    trend_vol_lookback_days: int = 63
+    experiment_spec: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
