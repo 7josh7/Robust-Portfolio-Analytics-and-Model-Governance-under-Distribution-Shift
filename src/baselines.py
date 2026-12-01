@@ -58,6 +58,50 @@ def inverse_volatility_weight(returns: pd.DataFrame, floor: float = 1e-6) -> pd.
     return weights.rename("weight")
 
 
+def capped_inverse_volatility_weight(
+    returns: pd.DataFrame,
+    upper_bound: float = 0.25,
+    total_budget: float = 1.0,
+    floor: float = 1e-6,
+) -> pd.Series:
+    """Iterative water-filling inverse-volatility allocation under per-asset upper caps."""
+
+    columns = returns.columns
+    if len(columns) == 0:
+        return pd.Series(dtype=float, name="weight")
+
+    cap = float(upper_bound)
+    budget = float(total_budget)
+    if cap <= 0.0 or budget <= 0.0:
+        return pd.Series(0.0, index=columns, name="weight", dtype=float)
+
+    vol = returns.std().fillna(floor).clip(lower=floor)
+    inv_vol = (1.0 / vol).astype(float)
+    target_sum = min(budget, cap * len(columns))
+
+    weights = pd.Series(0.0, index=columns, name="weight", dtype=float)
+    active = pd.Series(True, index=columns, dtype=bool)
+    remaining = target_sum
+
+    while active.any() and remaining > 1e-15:
+        scores = inv_vol.loc[active]
+        score_sum = float(scores.sum())
+        if score_sum <= 0.0:
+            provisional = pd.Series(remaining / float(active.sum()), index=scores.index)
+        else:
+            provisional = remaining * (scores / score_sum)
+        over_cap = provisional > cap + 1e-15
+        if not over_cap.any():
+            weights.loc[active] = provisional
+            break
+        capped_assets = over_cap[over_cap].index
+        weights.loc[capped_assets] = cap
+        active.loc[capped_assets] = False
+        remaining = max(0.0, target_sum - float(weights.loc[~active].sum()))
+
+    return weights.rename("weight")
+
+
 def solve_min_variance(
     covariance: np.ndarray,
     assets: pd.Index,
@@ -156,6 +200,28 @@ def fit_equal_weight(train_returns: pd.DataFrame, **_: Any) -> dict[str, Any]:
 
 def fit_inverse_volatility(train_returns: pd.DataFrame, **_: Any) -> dict[str, Any]:
     weights = inverse_volatility_weight(train_returns)
+    return {
+        "weights": weights,
+        "status": "closed_form",
+        "objective_value": np.nan,
+        "forecast_vol": float((train_returns @ weights).std() * np.sqrt(252)),
+        "expected_return": float(train_returns.mean() @ weights),
+    }
+
+
+def fit_capped_inverse_volatility(
+    train_returns: pd.DataFrame,
+    upper_bound: float = 0.25,
+    total_budget: float = 1.0,
+    floor: float = 1e-6,
+    **_: Any,
+) -> dict[str, Any]:
+    weights = capped_inverse_volatility_weight(
+        train_returns,
+        upper_bound=upper_bound,
+        total_budget=total_budget,
+        floor=floor,
+    )
     return {
         "weights": weights,
         "status": "closed_form",
