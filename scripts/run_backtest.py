@@ -53,7 +53,7 @@ def shrinkage_min_var_strategy(train_returns, val_returns, previous_weights, con
 def sample_mean_variance_strategy(train_returns, val_returns, previous_weights, config):
     return baselines.fit_sample_mean_variance(
         train_returns=train_returns,
-        bounds=(tuple(config["bounds"])[0], 0.35),
+        bounds=tuple(config["bounds"]),
         previous_weights=previous_weights,
         turnover_penalty=config["turnover_penalty"],
         risk_aversion=4.0,
