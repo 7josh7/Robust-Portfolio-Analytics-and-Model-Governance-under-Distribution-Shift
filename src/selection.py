@@ -248,6 +248,7 @@ def tune_drmv_regularized_min_variance(
     stressed_probability: float = 0.0,
     solver: str = "ECOS",
     rebalance_date: pd.Timestamp | None = None,
+    target_budget: float = 1.0,
 ) -> dict[str, Any]:
     """
     Jointly tune DRMV ambiguity size, robust target adjustment, and covariance engine.
@@ -267,6 +268,7 @@ def tune_drmv_regularized_min_variance(
         benchmark_returns=benchmark_returns,
         fixed_target_return=fixed_target_return,
     )
+    nominal_target = float(nominal_target) * float(target_budget)
     effective_penalties = _resolve_objective_penalty_weights(
         objective_mode=objective_mode,
         turnover_penalty_weight=selection_turnover_penalty_weight,
@@ -366,6 +368,7 @@ def tune_drmv_regularized_min_variance(
                     rebalance_date=rebalance_date,
                     dpp_program=dpp_program,
                     paper_mode="paper_reference_drmv" if calibration_mode.lower() == "paper_reference" else "practical_tuned_drmv",
+                    target_budget=float(target_budget),
                 )
 
                 val_portfolio_returns = val_returns_filled @ result["weights"]

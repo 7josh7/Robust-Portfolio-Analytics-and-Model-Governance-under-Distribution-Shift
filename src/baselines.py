@@ -58,6 +58,44 @@ def inverse_volatility_weight(returns: pd.DataFrame, floor: float = 1e-6) -> pd.
     return weights.rename("weight")
 
 
+def capped_inverse_volatility_weight(
+    returns: pd.DataFrame,
+    lower_bound: float = 0.0,
+    upper_bound: float = 0.25,
+    floor: float = 1e-6,
+) -> pd.Series:
+    """Compute inverse-volatility weights capped at [lower_bound, upper_bound] via water-filling."""
+
+    n_assets = len(returns.columns)
+    if n_assets == 0:
+        return pd.Series(dtype=float, name="weight")
+    if upper_bound * n_assets < 1.0 - 1e-9:
+        raise ValueError(f"Infeasible upper_bound={upper_bound} for {n_assets} assets.")
+
+    vol = returns.std().clip(lower=floor).fillna(floor)
+    inv_vol = 1.0 / vol
+    weights = pd.Series(0.0, index=returns.columns, dtype=float, name="weight")
+    uncapped = pd.Index(returns.columns)
+    remaining_budget = 1.0
+
+    while len(uncapped) > 0:
+        raw = inv_vol.loc[uncapped]
+        raw_sum = float(raw.sum())
+        candidate = (raw / raw_sum) * remaining_budget if raw_sum > 0 else pd.Series(remaining_budget / len(uncapped), index=uncapped)
+        over = candidate[candidate > upper_bound + 1e-12].index
+        if len(over) == 0:
+            weights.loc[uncapped] = candidate.clip(lower=lower_bound, upper=upper_bound)
+            break
+        weights.loc[over] = upper_bound
+        remaining_budget -= upper_bound * len(over)
+        uncapped = uncapped.difference(over)
+
+    total = float(weights.sum())
+    if total > 0:
+        weights = weights / total
+    return weights.rename("weight")
+
+
 def solve_min_variance(
     covariance: np.ndarray,
     assets: pd.Index,
@@ -67,6 +105,7 @@ def solve_min_variance(
     previous_weights: pd.Series | None = None,
     turnover_penalty: float = 0.0,
     solver: str = "SCS",
+    target_budget: float = 1.0,
 ) -> dict[str, Any]:
     """Solve a long-only min-variance or target-return portfolio."""
 
@@ -78,7 +117,7 @@ def solve_min_variance(
     if previous_weights is not None and turnover_penalty > 0.0:
         objective += turnover_penalty * cp.norm1(w - previous_weights.reindex(assets).fillna(0.0).to_numpy())
 
-    constraints = [cp.sum(w) == 1.0, w >= lower_bound, w <= upper_bound]
+    constraints = [cp.sum(w) == float(target_budget), w >= lower_bound, w <= upper_bound]
     if mu is not None and target_return is not None:
         constraints.append(mu.reindex(assets).fillna(0.0).to_numpy() @ w >= target_return)
 
@@ -86,11 +125,14 @@ def solve_min_variance(
     problem.solve(solver=solver, warm_start=True)
 
     if w.value is None:
-        weights = equal_weight(assets)
+        weights = equal_weight(assets) * float(target_budget)
+        weights = weights.clip(lower=lower_bound, upper=upper_bound)
     else:
         weights = pd.Series(np.asarray(w.value).ravel(), index=assets, name="weight")
-        weights = weights.clip(lower=0.0)
-        weights = weights / weights.sum()
+        weights = weights.clip(lower=max(0.0, lower_bound), upper=upper_bound)
+        w_sum = float(weights.sum())
+        if w_sum > 0:
+            weights = weights * (float(target_budget) / w_sum)
 
     forecast_vol = float(np.sqrt(weights.to_numpy() @ ensure_psd(covariance) @ weights.to_numpy()) * np.sqrt(252))
     return {
@@ -156,6 +198,25 @@ def fit_equal_weight(train_returns: pd.DataFrame, **_: Any) -> dict[str, Any]:
 
 def fit_inverse_volatility(train_returns: pd.DataFrame, **_: Any) -> dict[str, Any]:
     weights = inverse_volatility_weight(train_returns)
+    return {
+        "weights": weights,
+        "status": "closed_form",
+        "objective_value": np.nan,
+        "forecast_vol": float((train_returns @ weights).std() * np.sqrt(252)),
+        "expected_return": float(train_returns.mean() @ weights),
+    }
+
+
+def fit_capped_inverse_volatility(
+    train_returns: pd.DataFrame,
+    bounds: tuple[float, float] = (0.0, 0.25),
+    **_: Any,
+) -> dict[str, Any]:
+    weights = capped_inverse_volatility_weight(
+        train_returns,
+        lower_bound=float(bounds[0]),
+        upper_bound=float(bounds[1]),
+    )
     return {
         "weights": weights,
         "status": "closed_form",
