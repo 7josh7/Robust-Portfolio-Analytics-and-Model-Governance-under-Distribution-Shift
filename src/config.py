@@ -94,6 +94,8 @@ class BacktestConfig:
     cash_data_path: str | None = None
     point_in_time_universe: bool = False
     min_asset_history_days: int = 504
+    sample_mv_upper_bound: float | None = None
+    cap_inverse_vol: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

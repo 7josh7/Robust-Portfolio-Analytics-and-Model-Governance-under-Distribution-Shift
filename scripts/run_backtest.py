@@ -27,6 +27,12 @@ def equal_weight_strategy(train_returns, val_returns, previous_weights, config):
 
 
 def inverse_vol_strategy(train_returns, val_returns, previous_weights, config):
+    if config.get("cap_inverse_vol", False):
+        upper_bound = float(tuple(config["bounds"])[1])
+        return baselines.fit_capped_inverse_volatility(
+            train_returns,
+            upper_bound=upper_bound,
+        )
     return baselines.fit_inverse_volatility(train_returns)
 
 
@@ -51,9 +57,12 @@ def shrinkage_min_var_strategy(train_returns, val_returns, previous_weights, con
 
 
 def sample_mean_variance_strategy(train_returns, val_returns, previous_weights, config):
+    lower_bound, default_upper = tuple(config["bounds"])
+    upper_bound = config.get("sample_mv_upper_bound")
+    resolved_upper = float(default_upper if upper_bound is None else upper_bound)
     return baselines.fit_sample_mean_variance(
         train_returns=train_returns,
-        bounds=(tuple(config["bounds"])[0], 0.35),
+        bounds=(float(lower_bound), resolved_upper),
         previous_weights=previous_weights,
         turnover_penalty=config["turnover_penalty"],
         risk_aversion=4.0,
@@ -317,27 +326,8 @@ def drmv_regime_conditioned_hmm_strategy(train_returns, val_returns, previous_we
     )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the robust portfolio analytics backtest.")
-    parser.add_argument("--config", default="configs/base.yaml", help="Path to the YAML config file.")
-    args = parser.parse_args()
-
-    config = BacktestConfig.from_yaml(PROJECT_ROOT / args.config)
-    universe = data.DEFAULT_UNIVERSE[: config.target_universe_size]
-
-    prices_raw = data.load_or_download_price_data(
-        tickers=universe,
-        start=config.start_date,
-        end=config.end_date,
-        raw_data_path=PROJECT_ROOT / config.raw_data_path,
-        auto_adjust=True,
-        progress=False,
-        refresh=config.refresh_data,
-    )
-    prices = data.clean_price_panel(prices_raw, max_missing_frac=0.05, forward_fill_limit=3)
-    bundle = data.compute_returns(prices)
-
-    strategies = {
+def build_default_strategies() -> dict[str, backtest.StrategyFunction]:
+    return {
         "equal_weight": equal_weight_strategy,
         "inverse_vol": inverse_vol_strategy,
         "sample_min_var": sample_min_var_strategy,
@@ -351,15 +341,66 @@ def main() -> None:
         "drmv_regime_covariance_min_var_hmm": drmv_regime_covariance_hmm_strategy,
         "drmv_regime_conditioned_min_var_hmm": drmv_regime_conditioned_hmm_strategy,
     }
-    artifacts = backtest.run_rolling_backtest(bundle.simple_returns, strategies, config)
+
+
+def _resolve_path(path_value: str | Path) -> Path:
+    path = Path(path_value)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the robust portfolio analytics backtest.")
+    parser.add_argument("--config", default="configs/base.yaml", help="Path to the YAML config file.")
+    parser.add_argument("--output-dir", default="outputs/cli_run", help="Directory for backtest artifacts.")
+    parser.add_argument("--cash-data", default=None, help="Optional path to cached T-bill discount yield parquet/CSV.")
+    args = parser.parse_args()
+
+    config = BacktestConfig.from_yaml(_resolve_path(args.config))
+    universe = data.DEFAULT_UNIVERSE[: config.target_universe_size]
+
+    prices_raw = data.load_or_download_price_data(
+        tickers=universe,
+        start=config.start_date,
+        end=config.end_date,
+        raw_data_path=_resolve_path(config.raw_data_path),
+        auto_adjust=True,
+        progress=False,
+        refresh=config.refresh_data,
+    )
+    prices = data.clean_price_panel(prices_raw, max_missing_frac=0.05, forward_fill_limit=3)
+    bundle = data.compute_returns(prices)
+
+    cash_path_value = args.cash_data or config.cash_data_path
+    cash_returns: pd.Series | None = None
+    if cash_path_value:
+        tbill_yields = data.load_or_download_tbill_series(
+            cash_data_path=_resolve_path(cash_path_value),
+            series_id="DTB3",
+            start=str((pd.Timestamp(config.start_date) - pd.Timedelta(days=14)).date()),
+            end=config.end_date,
+            refresh=config.refresh_data,
+        )
+        cash_returns = data.convert_tbill_discount_to_daily_return(
+            tbill_yields,
+            trading_dates=bundle.simple_returns.index,
+        )
+
+    strategies = build_default_strategies()
+    artifacts = backtest.run_rolling_backtest(
+        bundle.simple_returns,
+        strategies,
+        config,
+        cash_returns=cash_returns,
+    )
     summary = backtest.summarize_backtest(
         daily_returns=artifacts["daily_returns"],
         gross_daily_returns=artifacts["gross_daily_returns"],
         weights_history=artifacts["weights_history"],
         rebalance_results=artifacts["rebalance_results"],
+        cash_returns=cash_returns,
     )
 
-    output_dir = PROJECT_ROOT / "outputs" / "cli_run"
+    output_dir = _resolve_path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     summary.to_csv(output_dir / "summary.csv")
     artifacts["rebalance_results"].to_csv(output_dir / "rebalance_results.csv")
