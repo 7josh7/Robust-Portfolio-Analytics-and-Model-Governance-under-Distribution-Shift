@@ -218,3 +218,165 @@ def test_summary_keeps_chosen_epsilon_and_delta_columns_separate() -> None:
     assert pd.isna(summary.loc["proxy", "average_chosen_delta"])
     assert pd.isna(summary.loc["drmv", "average_chosen_epsilon"])
     assert np.isclose(float(summary.loc["drmv", "average_chosen_delta"]), 0.015)
+
+
+def test_drifted_holdings_compound_buy_and_hold_and_trigger_rebalance_turnover() -> None:
+    dates = pd.date_range("2024-01-01", periods=7, freq="B")
+    simple_returns = pd.DataFrame(
+        {
+            "A": [0.0, 0.0, 0.0, 0.20, 0.20, 0.0, 0.0],
+            "B": [0.0, 0.0, 0.0, 0.00, 0.00, 0.0, 0.0],
+        },
+        index=dates,
+    )
+    config = {
+        "train_window": 2,
+        "val_window": 1,
+        "rebalance_freq": 2,
+        "transaction_cost_bps": 0.0,
+        "no_trade_band_l1": 0.05,
+        "full_rebalance_band_l1": 0.10,
+        "drift_weights": True,
+        "execution_lag_days": 0,
+    }
+
+    out = backtest.run_rolling_backtest(simple_returns, {"ew": _equal_weight_strategy}, config)
+    ret = out["daily_returns"]["ew"]
+    # Day 0 of holding (idx 3): 0.5*0.20 = 0.10
+    # Day 1 of holding (idx 4): (0.6/1.1)*0.20 = 1.2/11
+    assert np.isclose(ret.iloc[0], 0.10)
+    assert np.isclose(ret.iloc[1], 1.2 / 11.0)
+    assert np.isclose((1.0 + ret.iloc[:2]).prod() - 1.0, 0.22)
+
+    rb = out["rebalance_results"]
+    second_rb = rb.iloc[1]
+    expected_drifted_a = 0.5 * 1.44 / 1.22
+    expected_drifted_b = 0.5 * 1.00 / 1.22
+    expected_prop_turnover = abs(0.5 - expected_drifted_a) + abs(0.5 - expected_drifted_b)
+    assert np.isclose(float(second_rb["proposed_turnover"]), expected_prop_turnover)
+    assert not bool(second_rb["trade_skipped"])
+    assert float(second_rb["turnover"]) > 0.0
+
+
+def test_execution_lag_prevents_capturing_signal_to_fill_day_return() -> None:
+    dates = pd.date_range("2024-01-01", periods=7, freq="B")
+    simple_returns = pd.DataFrame(
+        {
+            "A": [0.0, 0.0, 0.01, 0.50, 0.00, 0.00, 0.00],
+            "B": [0.0, 0.0, 0.00, 0.00, 0.10, 0.00, 0.00],
+        },
+        index=dates,
+    )
+
+    def _momentum_signal(train_returns, val_returns, previous_weights, config):
+        if float(val_returns["A"].iloc[-1]) > 0.0:
+            w = pd.Series({"A": 1.0, "B": 0.0}, name="weight")
+        else:
+            w = pd.Series({"A": 0.0, "B": 1.0}, name="weight")
+        return {"weights": w}
+
+    base_cfg = {
+        "train_window": 2,
+        "val_window": 1,
+        "rebalance_freq": 2,
+        "transaction_cost_bps": 0.0,
+        "no_trade_band_l1": 0.0,
+        "drift_weights": True,
+    }
+
+    lagged = backtest.run_rolling_backtest(
+        simple_returns, {"mom": _momentum_signal}, {**base_cfg, "execution_lag_days": 1}
+    )
+    unlagged = backtest.run_rolling_backtest(
+        simple_returns, {"mom": _momentum_signal}, {**base_cfg, "execution_lag_days": 0}
+    )
+
+    # Lagged starts earning after fill at close of dates[3], i.e. starting dates[4]
+    assert lagged["daily_returns"].index[0] == dates[4]
+    assert np.isclose(lagged["daily_returns"]["mom"].iloc[0], 0.0)
+    assert float((1.0 + lagged["daily_returns"]["mom"]).prod() - 1.0) == 0.0
+    assert lagged["rebalance_results"].iloc[0]["signal_date"] == dates[2]
+    assert lagged["rebalance_results"].iloc[0]["fill_date"] == dates[3]
+
+    # Unlagged (legacy) captures the dates[3] 50% spike
+    assert unlagged["daily_returns"].index[0] == dates[3]
+    assert np.isclose(unlagged["daily_returns"]["mom"].iloc[0], 0.50)
+
+
+def test_cash_sleeve_earns_dated_tbill_return_and_reports_cash_excess_sharpe() -> None:
+    dates = pd.date_range("2024-01-01", periods=8, freq="B")
+    simple_returns = pd.DataFrame(
+        {
+            "A": [0.0, 0.0, 0.0, 0.0, 0.01, -0.005, 0.02, 0.005],
+            "B": [0.0, 0.0, 0.0, 0.0, 0.00, 0.000, 0.00, 0.000],
+        },
+        index=dates,
+    )
+    cash_returns = pd.Series(0.0002, index=dates, name="cash_return")
+
+    def _partial_allocation(train_returns, val_returns, previous_weights, config):
+        return {"weights": pd.Series({"A": 0.60, "B": 0.0}, name="weight")}
+
+    config = {
+        "train_window": 2,
+        "val_window": 1,
+        "rebalance_freq": 4,
+        "transaction_cost_bps": 0.0,
+        "no_trade_band_l1": 0.0,
+        "drift_weights": True,
+        "execution_lag_days": 1,
+        "allow_cash": True,
+    }
+
+    out = backtest.run_rolling_backtest(
+        simple_returns, {"partial": _partial_allocation}, config, cash_returns=cash_returns
+    )
+    ret = out["daily_returns"]["partial"]
+    # First holding day is dates[4]: 0.60 * 0.01 + 0.40 * 0.0002 = 0.00608
+    assert np.isclose(ret.iloc[0], 0.60 * 0.01 + 0.40 * 0.0002)
+    assert np.isclose(float(out["rebalance_results"].iloc[0]["cash_weight"]), 0.40)
+
+    excess = ret - cash_returns.reindex(ret.index)
+    expected_excess_sharpe = float(excess.mean() / excess.std(ddof=1) * np.sqrt(252))
+    assert np.isclose(backtest.cash_excess_sharpe_ratio(ret, cash_returns), expected_excess_sharpe)
+
+    summary = backtest.summarize_backtest(
+        daily_returns=out["daily_returns"],
+        weights_history=out["weights_history"],
+        rebalance_results=out["rebalance_results"],
+        gross_daily_returns=out["gross_daily_returns"],
+        cash_returns=cash_returns,
+    )
+    assert "cash_excess_sharpe_ratio" in summary.columns
+    assert "gross_cash_excess_sharpe_ratio" in summary.columns
+    assert np.isclose(float(summary.loc["partial", "cash_excess_sharpe_ratio"]), expected_excess_sharpe)
+
+
+def test_legacy_execution_mode_reproduces_constant_weight_zero_lag_behavior() -> None:
+    dates = pd.date_range("2024-01-01", periods=7, freq="B")
+    simple_returns = pd.DataFrame(
+        {
+            "A": [0.0, 0.0, 0.0, 0.20, 0.20, 0.0, 0.0],
+            "B": [0.0, 0.0, 0.0, 0.00, 0.00, 0.0, 0.0],
+        },
+        index=dates,
+    )
+    cash_returns = pd.Series(0.0005, index=dates, name="cash_return")
+    config = {
+        "train_window": 2,
+        "val_window": 1,
+        "rebalance_freq": 2,
+        "transaction_cost_bps": 0.0,
+        "no_trade_band_l1": 0.05,
+        "execution_mode": "legacy",
+    }
+
+    out = backtest.run_rolling_backtest(
+        simple_returns, {"ew": _equal_weight_strategy}, config, cash_returns=cash_returns
+    )
+    ret = out["daily_returns"]["ew"]
+    assert ret.index[0] == dates[3]
+    assert np.isclose(ret.iloc[0], 0.10)
+    assert np.isclose(ret.iloc[1], 0.10)
+    assert bool(out["rebalance_results"].iloc[1]["trade_skipped"])
+    assert float(out["rebalance_results"].iloc[1]["turnover"]) == 0.0

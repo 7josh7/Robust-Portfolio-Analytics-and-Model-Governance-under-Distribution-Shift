@@ -42,6 +42,7 @@ def apply_execution_controls(
     previous_weights: pd.Series | None,
     no_trade_band_l1: float = 0.0,
     full_rebalance_band_l1: float | None = None,
+    allow_cash: bool = False,
 ) -> dict[str, object]:
     """Apply no-trade bands and partial execution blending to proposed weights."""
 
@@ -73,7 +74,9 @@ def apply_execution_controls(
 
     executed_weights = aligned_previous + eta * (proposed_weights - aligned_previous)
     executed_weights = executed_weights.clip(lower=0.0)
-    executed_weights = executed_weights / executed_weights.sum()
+    weight_sum = float(executed_weights.sum())
+    if weight_sum > 0.0 and (not allow_cash or weight_sum > 1.0 + 1e-9):
+        executed_weights = executed_weights / weight_sum
     executed_turnover = float((executed_weights - aligned_previous).abs().sum())
     return {
         "weights": executed_weights.rename("weight"),
@@ -102,6 +105,32 @@ def sharpe_ratio(returns: pd.Series, periods_per_year: int = 252) -> float:
     return annualized_return(returns, periods_per_year=periods_per_year) / volatility
 
 
+def excess_returns(returns: pd.Series, cash_returns: pd.Series | None) -> pd.Series:
+    """Align dated cash returns onto ``returns`` and return ``returns - cash``."""
+
+    if cash_returns is None:
+        return returns
+    rf = cash_returns.reindex(returns.index).ffill().fillna(0.0)
+    return (returns - rf).rename(returns.name)
+
+
+def cash_excess_sharpe_ratio(
+    returns: pd.Series,
+    cash_returns: pd.Series | None,
+    periods_per_year: int = 252,
+) -> float:
+    """Annualized Sharpe ratio of daily returns net of a dated cash series."""
+
+    clean = returns.dropna()
+    if clean.empty:
+        return np.nan
+    excess = excess_returns(clean, cash_returns)
+    sd = float(excess.std(ddof=1))
+    if not np.isfinite(sd) or sd <= 0.0:
+        return np.nan
+    return float(excess.mean() / sd * np.sqrt(periods_per_year))
+
+
 def downside_deviation(returns: pd.Series, periods_per_year: int = 252) -> float:
     downside = returns[returns < 0]
     return float(np.sqrt((downside**2).mean()) * np.sqrt(periods_per_year)) if not downside.empty else 0.0
@@ -115,10 +144,52 @@ def cvar(returns: pd.Series, alpha: float = 0.05) -> float:
     return float(tail.mean()) if not tail.empty else cutoff
 
 
+def _simulate_holding_period(
+    hold_slice: pd.DataFrame,
+    weights: pd.Series,
+    drift_weights: bool = True,
+    cash_returns: pd.Series | None = None,
+) -> tuple[pd.Series, pd.Series]:
+    """Simulate daily portfolio returns and optional weight drift over a holding window."""
+
+    if hold_slice.empty:
+        return pd.Series(dtype=float, index=hold_slice.index), weights.copy()
+
+    current_w = weights.reindex(hold_slice.columns).fillna(0.0).astype(float).copy()
+    cash_w = max(0.0, 1.0 - float(current_w.sum()))
+
+    if cash_returns is not None:
+        rf = cash_returns.reindex(hold_slice.index).fillna(0.0).to_numpy(dtype=float)
+    else:
+        rf = np.zeros(len(hold_slice), dtype=float)
+
+    asset_rets = hold_slice.fillna(0.0).to_numpy(dtype=float)
+    w_arr = current_w.to_numpy(dtype=float)
+
+    if not drift_weights:
+        gross_rets = asset_rets @ w_arr + cash_w * rf
+        return pd.Series(gross_rets, index=hold_slice.index), current_w
+
+    gross_rets = np.empty(len(hold_slice), dtype=float)
+    for t in range(len(hold_slice)):
+        r_t = asset_rets[t]
+        rf_t = rf[t]
+        port_ret = float(np.dot(w_arr, r_t) + cash_w * rf_t)
+        gross_rets[t] = port_ret
+        denom = 1.0 + port_ret
+        if denom > 1e-12:
+            w_arr = w_arr * (1.0 + r_t) / denom
+            cash_w = cash_w * (1.0 + rf_t) / denom
+
+    end_weights = pd.Series(w_arr, index=hold_slice.columns, name="weight")
+    return pd.Series(gross_rets, index=hold_slice.index), end_weights
+
+
 def run_rolling_backtest(
     simple_returns: pd.DataFrame,
     strategies: dict[str, StrategyFunction],
     config: dict | object,
+    cash_returns: pd.Series | None = None,
 ) -> dict[str, object]:
     """Run a rolling train/validation/test portfolio backtest."""
 
@@ -128,12 +199,27 @@ def run_rolling_backtest(
     val_window = cfg["val_window"]
     rebalance_freq = cfg["rebalance_freq"]
     transaction_cost_bps = cfg.get("transaction_cost_bps", 0.0)
+    execution_mode = str(cfg.get("execution_mode", "realistic")).lower()
+    if execution_mode not in {"realistic", "legacy"}:
+        raise ValueError(f"Unsupported execution_mode: {execution_mode!r}. Expected 'realistic' or 'legacy'.")
+    if execution_mode == "legacy":
+        drift_weights = False
+        execution_lag_days = 0
+        allow_cash = False
+    else:
+        drift_weights = bool(cfg.get("drift_weights", True))
+        execution_lag_days = int(cfg.get("execution_lag_days", 1))
+        allow_cash = bool(cfg.get("allow_cash", True))
+    active_cash_returns = cash_returns if allow_cash else None
+    if execution_lag_days < 0:
+        raise ValueError("execution_lag_days must be non-negative.")
     start_idx = train_window + val_window
 
-    if len(returns) <= start_idx:
+    if len(returns) <= start_idx + execution_lag_days:
         raise ValueError("Not enough observations for the requested train and validation windows.")
 
     previous_weights = {name: None for name in strategies}
+    signal_previous_weights = {name: None for name in strategies}
     previous_epsilons = {name: None for name in strategies}
     rebalance_rows: list[dict] = []
     daily_return_store: dict[str, list[pd.Series]] = {name: [] for name in strategies}
@@ -142,29 +228,63 @@ def run_rolling_backtest(
     proposed_weight_store: dict[str, list[pd.Series]] = {name: [] for name in strategies}
 
     for rebalance_idx in range(start_idx, len(returns), rebalance_freq):
-        rebalance_date = returns.index[rebalance_idx]
+        hold_start_idx = rebalance_idx + execution_lag_days
+        if hold_start_idx >= len(returns):
+            break
+        hold_end_idx = min(hold_start_idx + rebalance_freq, len(returns))
+        signal_date = returns.index[rebalance_idx - 1]
+        fill_date = returns.index[hold_start_idx - 1]
+        rebalance_date = returns.index[hold_start_idx]
         train_slice = returns.iloc[rebalance_idx - val_window - train_window : rebalance_idx - val_window]
         val_slice = returns.iloc[rebalance_idx - val_window : rebalance_idx]
-        hold_slice = returns.iloc[rebalance_idx : min(rebalance_idx + rebalance_freq, len(returns))]
+        hold_slice = returns.iloc[hold_start_idx:hold_end_idx]
         hold_slice_filled = hold_slice.fillna(0.0)
         strategy_config = dict(cfg)
         strategy_config["rebalance_date"] = rebalance_date
+        strategy_config["signal_date"] = signal_date
+        strategy_config["fill_date"] = fill_date
 
         for name, strategy in strategies.items():
             strategy_config["previous_epsilon"] = previous_epsilons[name]
-            result = strategy(train_slice, val_slice, previous_weights[name], strategy_config)
+            result = strategy(train_slice, val_slice, signal_previous_weights[name], strategy_config)
             proposed_weights = result["weights"].reindex(returns.columns).fillna(0.0)
             execution = apply_execution_controls(
                 proposed_weights=proposed_weights,
                 previous_weights=previous_weights[name],
                 no_trade_band_l1=cfg.get("no_trade_band_l1", 0.0),
                 full_rebalance_band_l1=cfg.get("full_rebalance_band_l1"),
+                allow_cash=allow_cash,
             )
             weights = execution["weights"]
             turnover = float(execution["executed_turnover"])
             transaction_cost = turnover * transaction_cost_bps / 10_000.0
 
-            gross_realized_returns = (hold_slice_filled @ weights).rename(name)
+            next_rebalance_idx = rebalance_idx + rebalance_freq
+            if drift_weights and execution_lag_days > 0 and hold_start_idx < next_rebalance_idx < hold_end_idx:
+                pre_lag_slice = hold_slice_filled.loc[: returns.index[next_rebalance_idx - 1]]
+                post_lag_slice = hold_slice_filled.loc[returns.index[next_rebalance_idx] :]
+                gross_pre, next_signal_w = _simulate_holding_period(
+                    hold_slice=pre_lag_slice,
+                    weights=weights,
+                    drift_weights=True,
+                    cash_returns=active_cash_returns,
+                )
+                gross_post, end_weights = _simulate_holding_period(
+                    hold_slice=post_lag_slice,
+                    weights=next_signal_w,
+                    drift_weights=True,
+                    cash_returns=active_cash_returns,
+                )
+                gross_realized_returns = pd.concat([gross_pre, gross_post]).rename(name)
+            else:
+                gross_realized_returns, end_weights = _simulate_holding_period(
+                    hold_slice=hold_slice_filled,
+                    weights=weights,
+                    drift_weights=drift_weights,
+                    cash_returns=active_cash_returns,
+                )
+                gross_realized_returns = gross_realized_returns.rename(name)
+                next_signal_w = end_weights if drift_weights else weights
             realized_returns = gross_realized_returns.copy()
             if not gross_realized_returns.empty:
                 realized_returns.iloc[0] -= transaction_cost
@@ -177,6 +297,8 @@ def run_rolling_backtest(
             rebalance_rows.append(
                 {
                     "date": rebalance_date,
+                    "signal_date": signal_date,
+                    "fill_date": fill_date,
                     "strategy": name,
                     "objective_value": result.get("objective_value", np.nan),
                     "forecast_vol": forecast_vol,
@@ -212,6 +334,7 @@ def run_rolling_backtest(
                     "trade_skipped": execution["trade_skipped"],
                     "proposed_turnover": execution["proposed_turnover"],
                     "turnover": turnover,
+                    "cash_weight": max(0.0, 1.0 - float(weights.sum())),
                     "transaction_cost": transaction_cost,
                     "hold_period_return": float((1.0 + realized_returns).prod() - 1.0) if not realized_returns.empty else np.nan,
                     "gross_hold_period_return": float((1.0 + gross_realized_returns).prod() - 1.0)
@@ -234,7 +357,8 @@ def run_rolling_backtest(
             proposed_weight_store[name].append(proposed_weights.rename(rebalance_date))
             daily_return_store[name].append(realized_returns)
             gross_daily_return_store[name].append(gross_realized_returns)
-            previous_weights[name] = weights
+            previous_weights[name] = end_weights if drift_weights else weights
+            signal_previous_weights[name] = next_signal_w
             if pd.notna(result.get("chosen_epsilon", np.nan)):
                 previous_epsilons[name] = float(result["chosen_epsilon"])
 
@@ -282,6 +406,7 @@ def summarize_backtest(
     weights_history: dict[str, pd.DataFrame],
     rebalance_results: pd.DataFrame,
     gross_daily_returns: pd.DataFrame | None = None,
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     """Aggregate return and governance metrics by strategy."""
 
@@ -329,15 +454,23 @@ def summarize_backtest(
         gross_ann_return = annualized_return(strategy_gross_returns) if not strategy_gross_returns.empty else np.nan
         gross_ann_vol = annualized_volatility(strategy_gross_returns) if not strategy_gross_returns.empty else np.nan
         gross_sharpe = sharpe_ratio(strategy_gross_returns) if not strategy_gross_returns.empty else np.nan
+        excess_sharpe = cash_excess_sharpe_ratio(strategy_returns, cash_returns) if cash_returns is not None else np.nan
+        gross_excess_sharpe = (
+            cash_excess_sharpe_ratio(strategy_gross_returns, cash_returns)
+            if cash_returns is not None and not strategy_gross_returns.empty
+            else np.nan
+        )
         summary_rows.append(
             {
                 "strategy": strategy,
                 "annualized_return": ann_return,
                 "annualized_volatility": annualized_volatility(strategy_returns),
                 "sharpe_ratio": sharpe_ratio(strategy_returns),
+                "cash_excess_sharpe_ratio": excess_sharpe,
                 "gross_annualized_return": gross_ann_return,
                 "gross_annualized_volatility": gross_ann_vol,
                 "gross_sharpe_ratio": gross_sharpe,
+                "gross_cash_excess_sharpe_ratio": gross_excess_sharpe,
                 "annualized_return_cost_drag": gross_ann_return - ann_return if pd.notna(gross_ann_return) else np.nan,
                 "max_drawdown": drawdown,
                 "calmar_ratio": ann_return / abs(drawdown) if pd.notna(drawdown) and drawdown != 0 else np.nan,
@@ -402,6 +535,7 @@ def summarize_backtest_window(
     start_date: str | pd.Timestamp,
     end_date: str | pd.Timestamp,
     gross_daily_returns_window: pd.DataFrame | None = None,
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     window_artifacts = filter_backtest_window(
         daily_returns=daily_returns_window,
@@ -416,6 +550,7 @@ def summarize_backtest_window(
         gross_daily_returns=window_artifacts["gross_daily_returns"],
         weights_history=window_artifacts["weights_history"],
         rebalance_results=window_artifacts["rebalance_results"],
+        cash_returns=cash_returns,
     )
 
 

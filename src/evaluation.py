@@ -19,8 +19,10 @@ from scipy import stats as sstats
 from .backtest import (
     annualized_return,
     annualized_volatility,
+    cash_excess_sharpe_ratio,
     cvar,
     downside_deviation,
+    excess_returns,
     sharpe_ratio,
 )
 from .features import max_drawdown
@@ -68,6 +70,12 @@ def _vectorized_sharpe(samples: np.ndarray, periods_per_year: int = 252) -> np.n
         return np.where(vol > 0, _vectorized_ann_return(samples, periods_per_year) / vol, np.nan)
 
 
+def _vectorized_arithmetic_sharpe(samples: np.ndarray, periods_per_year: int = 252) -> np.ndarray:
+    sd = samples.std(axis=1, ddof=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(sd > 0, samples.mean(axis=1) / sd * np.sqrt(periods_per_year), np.nan)
+
+
 def _vectorized_max_drawdown(samples: np.ndarray) -> np.ndarray:
     wealth = np.cumprod(1.0 + samples, axis=1)
     peak = np.maximum.accumulate(wealth, axis=1)
@@ -80,6 +88,7 @@ def bootstrap_summary_table(
     avg_block: float = 21.0,
     seed: int = 7,
     ci: float = 0.95,
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     """Point estimates with bootstrap CIs for Sharpe, return, and max drawdown."""
 
@@ -92,24 +101,30 @@ def bootstrap_summary_table(
         values = r.to_numpy()
         if len(values) not in index_cache:
             index_cache[len(values)] = stationary_bootstrap_indices(len(values), avg_block, n_boot, rng)
-        samples = values[index_cache[len(values)]]
+        idx = index_cache[len(values)]
+        samples = values[idx]
         sr_dist = _vectorized_sharpe(samples)
         ar_dist = _vectorized_ann_return(samples)
         dd_dist = _vectorized_max_drawdown(samples)
-        rows.append(
-            {
-                "strategy": name,
-                "sharpe": sharpe_ratio(r),
-                "sharpe_lo": np.quantile(sr_dist, lo_q),
-                "sharpe_hi": np.quantile(sr_dist, hi_q),
-                "ann_return": annualized_return(r),
-                "ann_return_lo": np.quantile(ar_dist, lo_q),
-                "ann_return_hi": np.quantile(ar_dist, hi_q),
-                "max_drawdown": max_drawdown(r),
-                "max_drawdown_lo": np.quantile(dd_dist, lo_q),
-                "max_drawdown_hi": np.quantile(dd_dist, hi_q),
-            }
-        )
+        row = {
+            "strategy": name,
+            "sharpe": sharpe_ratio(r),
+            "sharpe_lo": np.quantile(sr_dist, lo_q),
+            "sharpe_hi": np.quantile(sr_dist, hi_q),
+            "ann_return": annualized_return(r),
+            "ann_return_lo": np.quantile(ar_dist, lo_q),
+            "ann_return_hi": np.quantile(ar_dist, hi_q),
+            "max_drawdown": max_drawdown(r),
+            "max_drawdown_lo": np.quantile(dd_dist, lo_q),
+            "max_drawdown_hi": np.quantile(dd_dist, hi_q),
+        }
+        if cash_returns is not None:
+            ex = excess_returns(r, cash_returns)
+            ex_dist = _vectorized_arithmetic_sharpe(ex.to_numpy()[idx])
+            row["cash_excess_sharpe"] = cash_excess_sharpe_ratio(r, cash_returns)
+            row["cash_excess_sharpe_lo"] = np.quantile(ex_dist, lo_q)
+            row["cash_excess_sharpe_hi"] = np.quantile(ex_dist, hi_q)
+        rows.append(row)
     return pd.DataFrame(rows).set_index("strategy")
 
 
@@ -123,17 +138,26 @@ def _sharpe_daily(returns: pd.Series) -> float:
     return float(r.mean() / sd) if sd > 0 else np.nan
 
 
-def probabilistic_sharpe_ratio(returns: pd.Series, sr_benchmark_daily: float = 0.0) -> float:
+def probabilistic_sharpe_ratio(
+    returns: pd.Series,
+    sr_benchmark_daily: float = 0.0,
+    cash_returns: pd.Series | None = None,
+) -> float:
     """P[true SR > benchmark], adjusting for skewness and kurtosis (non-annualized SR)."""
 
-    r = returns.dropna()
+    r = excess_returns(returns.dropna(), cash_returns)
     n = len(r)
+    if n < 3:
+        return np.nan
     sr = _sharpe_daily(r)
+    if not np.isfinite(sr):
+        return np.nan
     skew = float(sstats.skew(r))
     kurt = float(sstats.kurtosis(r, fisher=False))
-    denom = np.sqrt(1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr**2)
-    if not np.isfinite(denom) or denom <= 0:
+    radicand = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr**2
+    if not np.isfinite(radicand) or radicand <= 0:
         return np.nan
+    denom = np.sqrt(radicand)
     z = (sr - sr_benchmark_daily) * np.sqrt(n - 1) / denom
     return float(sstats.norm.cdf(z))
 
@@ -141,7 +165,7 @@ def probabilistic_sharpe_ratio(returns: pd.Series, sr_benchmark_daily: float = 0
 def expected_max_sharpe(n_trials: int, sr_variance_daily: float) -> float:
     """E[max SR] across n_trials of zero-true-SR strategies (daily units)."""
 
-    if n_trials <= 1 or sr_variance_daily <= 0:
+    if n_trials <= 1 or not np.isfinite(sr_variance_daily) or sr_variance_daily <= 0:
         return 0.0
     z1 = sstats.norm.ppf(1.0 - 1.0 / n_trials)
     z2 = sstats.norm.ppf(1.0 - 1.0 / (n_trials * np.e))
@@ -151,15 +175,17 @@ def expected_max_sharpe(n_trials: int, sr_variance_daily: float) -> float:
 def deflated_sharpe_ratio(
     returns: pd.Series,
     candidate_daily_sharpes: pd.Series,
+    cash_returns: pd.Series | None = None,
 ) -> dict[str, float]:
     """DSR: PSR against the expected max Sharpe from the pool of trials."""
 
-    sr_var = float(np.var(candidate_daily_sharpes.dropna(), ddof=1))
-    sr0 = expected_max_sharpe(len(candidate_daily_sharpes.dropna()), sr_var)
+    clean_candidates = candidate_daily_sharpes.dropna()
+    sr_var = float(np.var(clean_candidates, ddof=1)) if len(clean_candidates) > 1 else 0.0
+    sr0 = expected_max_sharpe(len(clean_candidates), sr_var)
     return {
         "sr0_daily": sr0,
         "sr0_annualized": sr0 * np.sqrt(252),
-        "dsr": probabilistic_sharpe_ratio(returns, sr_benchmark_daily=sr0),
+        "dsr": probabilistic_sharpe_ratio(returns, sr_benchmark_daily=sr0, cash_returns=cash_returns),
     }
 
 
@@ -167,20 +193,25 @@ def deflated_sharpe_ratio(
 # Pairwise Sharpe difference tests
 # ---------------------------------------------------------------------------
 
-def jobson_korkie_memmel_test(returns_a: pd.Series, returns_b: pd.Series) -> dict[str, float]:
+def jobson_korkie_memmel_test(
+    returns_a: pd.Series,
+    returns_b: pd.Series,
+    cash_returns: pd.Series | None = None,
+) -> dict[str, float]:
     """Jobson-Korkie (1981) test with the Memmel (2003) correction."""
 
     joined = pd.concat([returns_a, returns_b], axis=1, join="inner").dropna()
-    ra, rb = joined.iloc[:, 0], joined.iloc[:, 1]
+    ra = excess_returns(joined.iloc[:, 0], cash_returns)
+    rb = excess_returns(joined.iloc[:, 1], cash_returns)
     n = len(joined)
     sra, srb = _sharpe_daily(ra), _sharpe_daily(rb)
     rho = float(ra.corr(rb))
     theta = (1.0 / n) * (
         2.0 * (1.0 - rho)
         + 0.5 * (sra**2 + srb**2)
-        - sra * srb * (1.0 + rho**2)
+        - sra * srb * (rho**2)
     )
-    if theta <= 0:
+    if not np.isfinite(theta) or theta <= 1e-18:
         return {"sr_diff_annualized": (sra - srb) * np.sqrt(252), "z_stat": np.nan, "p_value": np.nan}
     z = (sra - srb) / np.sqrt(theta)
     return {
@@ -196,6 +227,7 @@ def bootstrap_sharpe_difference_test(
     n_boot: int = 2000,
     avg_block: float = 21.0,
     seed: int = 7,
+    cash_returns: pd.Series | None = None,
 ) -> dict[str, float]:
     """Two-sided block-bootstrap p-value for H0: SR_a == SR_b (Ledoit-Wolf style).
 
@@ -205,7 +237,9 @@ def bootstrap_sharpe_difference_test(
     """
 
     joined = pd.concat([returns_a, returns_b], axis=1, join="inner").dropna()
-    va, vb = joined.iloc[:, 0].to_numpy(), joined.iloc[:, 1].to_numpy()
+    ra = excess_returns(joined.iloc[:, 0], cash_returns)
+    rb = excess_returns(joined.iloc[:, 1], cash_returns)
+    va, vb = ra.to_numpy(), rb.to_numpy()
     n = len(joined)
     rng = np.random.default_rng(seed)
     idx = stationary_bootstrap_indices(n, avg_block, n_boot, rng)
@@ -240,13 +274,21 @@ def pairwise_sharpe_tests(
     n_boot: int = 2000,
     avg_block: float = 21.0,
     seed: int = 7,
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     rows = []
     for cand in candidates:
         for bench in benchmarks:
-            jkm = jobson_korkie_memmel_test(daily_returns[cand], daily_returns[bench])
+            jkm = jobson_korkie_memmel_test(
+                daily_returns[cand], daily_returns[bench], cash_returns=cash_returns
+            )
             boot = bootstrap_sharpe_difference_test(
-                daily_returns[cand], daily_returns[bench], n_boot=n_boot, avg_block=avg_block, seed=seed
+                daily_returns[cand],
+                daily_returns[bench],
+                n_boot=n_boot,
+                avg_block=avg_block,
+                seed=seed,
+                cash_returns=cash_returns,
             )
             rows.append(
                 {
@@ -271,14 +313,17 @@ def newey_west_alpha(
     strategy_returns: pd.Series,
     benchmark_returns: pd.Series,
     lags: int = 21,
+    cash_returns: pd.Series | None = None,
 ) -> dict[str, float]:
     """OLS of strategy on benchmark with HAC (Newey-West) errors; alpha annualized."""
 
     import statsmodels.api as sm
 
     joined = pd.concat([strategy_returns, benchmark_returns], axis=1, join="inner").dropna()
-    y = joined.iloc[:, 0].to_numpy()
-    x = sm.add_constant(joined.iloc[:, 1].to_numpy())
+    y_series = excess_returns(joined.iloc[:, 0], cash_returns)
+    x_series = excess_returns(joined.iloc[:, 1], cash_returns)
+    y = y_series.to_numpy()
+    x = sm.add_constant(x_series.to_numpy())
     model = sm.OLS(y, x).fit(cov_type="HAC", cov_kwds={"maxlags": lags})
     return {
         "alpha_annualized": float(model.params[0] * 252),
@@ -294,10 +339,13 @@ def alpha_table(
     candidates: list[str],
     benchmark: str,
     lags: int = 21,
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     rows = []
     for cand in candidates:
-        res = newey_west_alpha(daily_returns[cand], daily_returns[benchmark], lags=lags)
+        res = newey_west_alpha(
+            daily_returns[cand], daily_returns[benchmark], lags=lags, cash_returns=cash_returns
+        )
         res["strategy"] = cand
         rows.append(res)
     return pd.DataFrame(rows).set_index("strategy")
@@ -333,6 +381,7 @@ def build_volatility_regimes(
 def conditional_performance_table(
     daily_returns: pd.DataFrame,
     regime_series: pd.Series,
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     rows = []
     for strategy in daily_returns.columns:
@@ -341,24 +390,26 @@ def conditional_performance_table(
         ).dropna()
         for regime_name, frame in joined.groupby("regime"):
             r = frame[strategy]
-            rows.append(
-                {
-                    "strategy": strategy,
-                    "regime": regime_name,
-                    "days": len(r),
-                    "ann_return": annualized_return(r),
-                    "ann_vol": annualized_volatility(r),
-                    "sharpe": sharpe_ratio(r),
-                    "max_drawdown": max_drawdown(r),
-                    "cvar_5pct": cvar(r),
-                }
-            )
+            row = {
+                "strategy": strategy,
+                "regime": regime_name,
+                "days": len(r),
+                "ann_return": annualized_return(r),
+                "ann_vol": annualized_volatility(r),
+                "sharpe": sharpe_ratio(r),
+                "max_drawdown": max_drawdown(r),
+                "cvar_5pct": cvar(r),
+            }
+            if cash_returns is not None:
+                row["cash_excess_sharpe"] = cash_excess_sharpe_ratio(r, cash_returns)
+            rows.append(row)
     return pd.DataFrame(rows)
 
 
 def window_performance_table(
     daily_returns: pd.DataFrame,
     windows: dict[str, tuple[str, str]],
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     rows = []
     for label, (start, end) in windows.items():
@@ -367,17 +418,18 @@ def window_performance_table(
             r = segment[strategy].dropna()
             if r.empty:
                 continue
-            rows.append(
-                {
-                    "window": label,
-                    "strategy": strategy,
-                    "days": len(r),
-                    "cum_return": float((1 + r).prod() - 1),
-                    "ann_vol": annualized_volatility(r),
-                    "sharpe": sharpe_ratio(r),
-                    "max_drawdown": max_drawdown(r),
-                }
-            )
+            row = {
+                "window": label,
+                "strategy": strategy,
+                "days": len(r),
+                "cum_return": float((1 + r).prod() - 1),
+                "ann_vol": annualized_volatility(r),
+                "sharpe": sharpe_ratio(r),
+                "max_drawdown": max_drawdown(r),
+            }
+            if cash_returns is not None:
+                row["cash_excess_sharpe"] = cash_excess_sharpe_ratio(r, cash_returns)
+            rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -411,18 +463,20 @@ def cost_sensitivity_table(
     gross_daily_returns: pd.DataFrame,
     rebalance_results: pd.DataFrame,
     bps_grid: tuple[float, ...] = (0.0, 5.0, 10.0, 20.0, 50.0),
+    cash_returns: pd.Series | None = None,
 ) -> pd.DataFrame:
     rows = []
     for bps in bps_grid:
         net = rebuild_net_returns(gross_daily_returns, rebalance_results, bps)
         for strategy in net.columns:
             r = net[strategy].dropna()
-            rows.append(
-                {
-                    "cost_bps": bps,
-                    "strategy": strategy,
-                    "ann_return": annualized_return(r),
-                    "sharpe": sharpe_ratio(r),
-                }
-            )
+            row = {
+                "cost_bps": bps,
+                "strategy": strategy,
+                "ann_return": annualized_return(r),
+                "sharpe": sharpe_ratio(r),
+            }
+            if cash_returns is not None:
+                row["cash_excess_sharpe"] = cash_excess_sharpe_ratio(r, cash_returns)
+            rows.append(row)
     return pd.DataFrame(rows)

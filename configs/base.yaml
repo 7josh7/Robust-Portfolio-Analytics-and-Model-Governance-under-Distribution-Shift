@@ -52,6 +52,12 @@ selection_stress_quantile: 0.25
 selection_sensitivity_top_k: 12
 raw_data_path: "data/raw_prices.parquet"
 large_universe_raw_data_path: "data/large_universe_raw_prices.parquet"
+cash_data_path: "data/cash_returns.parquet"
+cash_source: "fred_dtb3"
+execution_mode: "realistic"
+drift_weights: true
+execution_lag_days: 1
+allow_cash: true
 refresh_data: false
 large_universe_size: 30
 sensitivity_rebalance_samples: 5
