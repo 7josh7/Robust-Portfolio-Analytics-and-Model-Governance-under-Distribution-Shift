@@ -240,15 +240,35 @@ def test_frozen_experiment_spec_contains_all_required_sections_and_schemas() -> 
     assert not missing, f"frozen_experiment_spec.md is missing required entries: {missing}"
 
 
-def test_guardrail_zero_2007_2015_strategy_results_in_ticket_5() -> None:
+def test_guardrail_2007_2015_results_logged_with_verified_manifest() -> None:
     if not PHASE3_RESULTS_DIR.exists():
         return
-    eval_files = [
+    eval_2007_files = [
         p for p in PHASE3_RESULTS_DIR.rglob("*")
-        if p.is_file() and ("2007" in p.name or p.suffix.lower() in {".csv", ".parquet", ".jsonl"})
+        if p.is_file() and "2007" in p.name
     ]
-    assert not eval_files, (
-        f"Guardrail violation: Phase 3 strategy evaluation outputs must not exist yet in Ticket #5: {eval_files}"
+    if not eval_2007_files:
+        return
+
+    trial_log_path = PHASE3_RESULTS_DIR / "trial_log.csv"
+    metadata_path = PHASE3_RESULTS_DIR / "run_metadata.json"
+    assert trial_log_path.exists(), (
+        "Governance violation: 2007-2015 results exist without results/phase3_2x2/trial_log.csv"
     )
+    assert metadata_path.exists(), (
+        "Governance violation: 2007-2015 results exist without results/phase3_2x2/run_metadata.json"
+    )
+
+    tlog = pd.read_csv(trial_log_path)
+    windows = set(tlog["window"].astype(str))
+    assert "2007_2015_apr" in windows, "Missing 2007_2015_apr entries in trial_log.csv"
+
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    verified = metadata.get("dataset_checksums_verified", {})
+    for fname, file_meta in manifest["files"].items():
+        assert verified.get(fname) == file_meta["sha256"], (
+            f"run_metadata.json checksum for {fname} does not match frozen manifest.json"
+        )
 
 
