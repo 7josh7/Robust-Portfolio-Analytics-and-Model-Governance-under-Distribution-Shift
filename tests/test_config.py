@@ -19,6 +19,7 @@ def test_frozen_2x2_config_loads_and_enforces_core_rules() -> None:
     assert cfg.trend_lookback_days == 252
     assert cfg.trend_skip_days == 0
     assert cfg.trend_threshold == 0.0
+    assert not hasattr(cfg, "trend_vol_lookback_days")
     assert cfg.experiment_spec["development_window"] == {
         "start": "2016-01-07",
         "end": "2025-12-30",

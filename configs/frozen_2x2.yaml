@@ -106,7 +106,6 @@ wasserstein_proxy_radius_grid:
 trend_lookback_days: 252
 trend_skip_days: 0
 trend_threshold: 0.0
-trend_vol_lookback_days: 63
 experiment_spec:
   spec_version: "1.0.0-frozen"
   mandate:

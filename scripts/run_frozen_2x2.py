@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
+from typing import Any, Callable
 import warnings
 
 import numpy as np
@@ -260,6 +261,41 @@ def _record_trials_from_run(
     return pd.DataFrame(summary_rows).set_index("strategy")
 
 
+def _run_sensitivity_sweep(
+    scenarios: list[tuple[dict[str, Any], dict[str, Any], str, str]],
+    windows: dict[str, tuple[str, str, int, int, dict[str, Any]]],
+    returns: pd.DataFrame,
+    cash_series: pd.Series,
+    cfg_dict: dict[str, Any],
+    trial_rows: list[dict[str, Any]],
+    series_store: dict[str, pd.Series],
+    *,
+    strategy_filter: set[str] | None = None,
+    window_predicate: Callable[[str, dict[str, Any]], bool] | None = None,
+) -> pd.DataFrame:
+    """Run a parameter sensitivity sweep across windows and record trial results."""
+
+    rows: list[dict[str, Any]] = []
+    for cfg_overrides, row_fields, notes, log_label in scenarios:
+        mod_cfg = {**cfg_dict, **cfg_overrides}
+        for w_name, (w_start, w_end, tr_w, va_w, strat_map) in windows.items():
+            if window_predicate is not None and not window_predicate(w_name, cfg_overrides):
+                continue
+            run_strats = (
+                {k: v for k, v in strat_map.items() if k in strategy_filter}
+                if strategy_filter is not None
+                else strat_map
+            )
+            print(f"Running {log_label} on {w_name}...")
+            filt = _run_window_backtest(returns, cash_series, run_strats, mod_cfg, w_start, w_end, tr_w, va_w)
+            summ = _record_trials_from_run(
+                trial_rows, series_store, w_name, filt, returns, cash_series, mod_cfg, notes=notes
+            )
+            for strat, row in summ.iterrows():
+                rows.append({"window_name": w_name, **row_fields, "strategy": strat, **row})
+    return pd.DataFrame(rows)
+
+
 def run_frozen_2x2_experiment(
     config_path: str | Path = "configs/frozen_2x2.yaml",
     output_dir: str | Path = "outputs/frozen_2x2",
@@ -374,61 +410,58 @@ def run_frozen_2x2_experiment(
     pd.DataFrame(cost_rows).to_csv(out_path / "sensitivity_costs.csv", index=False)
 
     # 3. Band sensitivity
-    band_rows = []
-    for band_cfg in spec["no_trade_band_sensitivity"]:
-        nb = float(band_cfg["no_trade_band_l1"])
-        fb = float(band_cfg["full_rebalance_band_l1"])
-        if nb == 0.0 and fb == 0.0:
-            continue
-        mod_cfg = dict(cfg_dict, no_trade_band_l1=nb, full_rebalance_band_l1=fb)
-        for w_name, (w_start, w_end, tr_w, va_w, strat_map) in windows.items():
-            print(f"Running band sensitivity ({nb}, {fb}) on {w_name}...")
-            filt = _run_window_backtest(returns, cash_series, strat_map, mod_cfg, w_start, w_end, tr_w, va_w)
-            summ = _record_trials_from_run(
-                trial_rows, series_store, w_name, filt, returns, cash_series, mod_cfg, notes=f"band=({nb},{fb})"
-            )
-            for strat, row in summ.iterrows():
-                band_rows.append({"window_name": w_name, "no_trade_band_l1": nb, "full_rebalance_band_l1": fb, "strategy": strat, **row})
-    pd.DataFrame(band_rows).to_csv(out_path / "sensitivity_bands.csv", index=False)
+    band_scenarios = [
+        (
+            {"no_trade_band_l1": nb, "full_rebalance_band_l1": fb},
+            {"no_trade_band_l1": nb, "full_rebalance_band_l1": fb},
+            f"band=({nb},{fb})",
+            f"band sensitivity ({nb}, {fb})",
+        )
+        for band_cfg in spec["no_trade_band_sensitivity"]
+        for nb, fb in [(float(band_cfg["no_trade_band_l1"]), float(band_cfg["full_rebalance_band_l1"]))]
+        if not (nb == 0.0 and fb == 0.0)
+    ]
+    _run_sensitivity_sweep(
+        band_scenarios, windows, returns, cash_series, cfg_dict, trial_rows, series_store
+    ).to_csv(out_path / "sensitivity_bands.csv", index=False)
 
     # 4. Execution lag sensitivity (lag = 2)
-    lag_rows = []
-    for lag_days in spec["execution_lag_sensitivity_days"]:
-        if int(lag_days) == int(cfg.execution_lag_days):
-            continue
-        mod_cfg = dict(cfg_dict, execution_lag_days=int(lag_days))
-        for w_name, (w_start, w_end, tr_w, va_w, strat_map) in windows.items():
-            print(f"Running lag={lag_days} sensitivity on {w_name}...")
-            filt = _run_window_backtest(returns, cash_series, strat_map, mod_cfg, w_start, w_end, tr_w, va_w)
-            summ = _record_trials_from_run(
-                trial_rows, series_store, w_name, filt, returns, cash_series, mod_cfg, notes=f"lag={lag_days}"
-            )
-            for strat, row in summ.iterrows():
-                lag_rows.append({"window_name": w_name, "execution_lag_days": int(lag_days), "strategy": strat, **row})
-    pd.DataFrame(lag_rows).to_csv(out_path / "sensitivity_lag.csv", index=False)
+    lag_scenarios = [
+        (
+            {"execution_lag_days": int(lag_days)},
+            {"execution_lag_days": int(lag_days)},
+            f"lag={lag_days}",
+            f"lag={lag_days} sensitivity",
+        )
+        for lag_days in spec["execution_lag_sensitivity_days"]
+        if int(lag_days) != int(cfg.execution_lag_days)
+    ]
+    _run_sensitivity_sweep(
+        lag_scenarios, windows, returns, cash_series, cfg_dict, trial_rows, series_store
+    ).to_csv(out_path / "sensitivity_lag.csv", index=False)
 
     # 5. Trend lookback sensitivity (189, 315) on trend strategies
-    lb_rows = []
-    trend_only = {
-        "trend_12m_inverse_vol": all_strategies["trend_12m_inverse_vol"],
-        "trend_12m_drmv_regularized": all_strategies["trend_12m_drmv_regularized"],
-    }
-    for lb in spec["trend_lookback_sensitivity_days"]:
-        if int(lb) == int(cfg.trend_lookback_days):
-            continue
-        mod_cfg = dict(cfg_dict, trend_lookback_days=int(lb))
-        for w_name, (w_start, w_end, tr_w, va_w, strat_map) in windows.items():
-            if w_name == "gfc_trend_2008_2015" and int(lb) > 251:
-                continue
-            sub_strats = {k: v for k, v in trend_only.items() if k in strat_map}
-            print(f"Running lookback={lb} sensitivity on {w_name}...")
-            filt = _run_window_backtest(returns, cash_series, sub_strats, mod_cfg, w_start, w_end, tr_w, va_w)
-            summ = _record_trials_from_run(
-                trial_rows, series_store, w_name, filt, returns, cash_series, mod_cfg, notes=f"lookback={lb}"
-            )
-            for strat, row in summ.iterrows():
-                lb_rows.append({"window_name": w_name, "trend_lookback_days": int(lb), "strategy": strat, **row})
-    pd.DataFrame(lb_rows).to_csv(out_path / "sensitivity_lookback.csv", index=False)
+    lb_scenarios = [
+        (
+            {"trend_lookback_days": int(lb)},
+            {"trend_lookback_days": int(lb)},
+            f"lookback={lb}",
+            f"lookback={lb} sensitivity",
+        )
+        for lb in spec["trend_lookback_sensitivity_days"]
+        if int(lb) != int(cfg.trend_lookback_days)
+    ]
+    _run_sensitivity_sweep(
+        lb_scenarios,
+        windows,
+        returns,
+        cash_series,
+        cfg_dict,
+        trial_rows,
+        series_store,
+        strategy_filter={"trend_12m_inverse_vol", "trend_12m_drmv_regularized"},
+        window_predicate=lambda w_name, ov: not (w_name == "gfc_trend_2008_2015" and ov["trend_lookback_days"] > 251),
+    ).to_csv(out_path / "sensitivity_lookback.csv", index=False)
 
     # 6. Stress subwindows
     stress_rows = []
