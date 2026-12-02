@@ -94,10 +94,28 @@ def test_execution_overlay_no_trade_band_csv() -> None:
         "trade_skip_fraction",
         "delayed_trend_exit_count",
         "max_single_asset_weight",
+        "max_post_trade_weight",
+        "max_daily_drifted_weight",
     }
     assert required_cols <= set(df.columns)
-    for col in ("net_cagr", "max_drawdown", "ann_vol", "cash_excess_sharpe", "avg_turnover"):
+    for col in (
+        "net_cagr",
+        "max_drawdown",
+        "ann_vol",
+        "cash_excess_sharpe",
+        "avg_turnover",
+        "max_post_trade_weight",
+        "max_daily_drifted_weight",
+    ):
         assert np.isfinite(df[col].to_numpy(dtype=float)).all()
+
+    # Baseline (band off) must obey <= 25% post-trade cap while reporting actual intra-month drift > 25%
+    base_rows = df[(df["no_trade_band_l1"] == 0.0) & (df["full_rebalance_band_l1"] == 0.0)]
+    assert len(base_rows) == 8
+    assert float(base_rows["max_post_trade_weight"].max()) <= 0.25 + 1e-9
+    assert (base_rows["max_daily_drifted_weight"] > base_rows["max_post_trade_weight"] + 1e-4).any(), (
+        "Baseline max_daily_drifted_weight must come from actual daily_weights_history, not copied max_single_asset_weight"
+    )
 
 
 def test_parameter_and_lag_sensitivity_csv() -> None:
@@ -136,19 +154,28 @@ def test_stress_windows_summary_csv() -> None:
     df = pd.read_csv(path)
     assert not df.empty
 
-    required_windows = {
-        "2008_gfc",
-        "2011_eurozone",
-        "2018_q4_selloff",
-        "2020_covid_crash",
-        "2020_covid_full",
-        "2022_rate_shock",
-        "2011_2015_balanced12",
+    # Exact pre-registered stress window IDs and dates from frozen_experiment_spec.md lines 166-171
+    expected_spec_windows = {
+        "2008_gfc": ("2007-10-09", "2009-03-09"),
+        "2011_eurozone": ("2011-05-02", "2011-10-03"),
+        "2015_2016_china_oil": ("2015-05-21", "2016-02-11"),
+        "2018_q4": ("2018-09-21", "2018-12-24"),
+        "2020_covid": ("2020-02-19", "2020-03-23"),
+        "2022_rate_shock": ("2022-01-03", "2022-10-12"),
     }
     actual_windows = set(df["stress_window"].unique())
-    assert required_windows <= actual_windows
-    assert any(w.startswith("2015_2016_china_oil") for w in actual_windows)
+    assert set(expected_spec_windows.keys()) <= actual_windows
+    assert "2011_2015_balanced12" in actual_windows
     assert set(df["strategy"].unique()) == EXPECTED_STRATEGIES
+
+    for win_id, (exp_start, exp_end) in expected_spec_windows.items():
+        sub = df[df["stress_window"] == win_id]
+        assert (sub["start_date"] == exp_start).all(), (
+            f"{win_id} start_date {sub['start_date'].unique()} != spec {exp_start}"
+        )
+        assert (sub["end_date"] == exp_end).all(), (
+            f"{win_id} end_date {sub['end_date'].unique()} != spec {exp_end}"
+        )
 
     for col in ("cum_return", "max_drawdown", "ann_vol", "cash_excess_sharpe"):
         assert np.isfinite(df[col].to_numpy(dtype=float)).all()
@@ -175,8 +202,10 @@ def test_paired_bootstrap_inference_csv() -> None:
             ("trend_12m_capped_iv", "always_eligible_capped_iv"),
             ("trend_12m_drmv", "trend_12m_capped_iv"),
             ("always_eligible_drmv", "always_eligible_capped_iv"),
+            ("trend_12m_drmv", "passive_30_20_50"),
+            ("trend_12m_capped_iv", "passive_30_20_50"),
         ):
-            assert pair in pairs, f"Missing within-2x2 contrast {pair} in {win}"
+            assert pair in pairs, f"Missing contrast {pair} in {win}"
 
     for col in (
         "cagr_diff",
@@ -196,6 +225,101 @@ def test_paired_bootstrap_inference_csv() -> None:
     ):
         assert np.isfinite(df[col].to_numpy(dtype=float)).all(), f"Non-finite in {col}"
 
+    # 95% CI vs p-value consistency on skewed/bounded MDD & CAGR differences
+    for _, row in df.iterrows():
+        for metric in ("mdd_diff", "cagr_diff"):
+            lo, hi, pval = float(row[f"{metric}_ci_lo"]), float(row[f"{metric}_ci_hi"]), float(row[f"{metric}_p_value"])
+            if lo <= 0.0 <= hi:
+                assert pval >= 0.05 - 1e-12, (
+                    f"CI/p contradiction for {row['window']} {row['candidate']} vs {row['benchmark']} {metric}: "
+                    f"[{lo:.4f}, {hi:.4f}] spans 0 but p={pval:.4f}"
+                )
+            else:
+                assert pval <= 0.05 + 1e-12
+
+
+def test_risk_matched_passive_benchmark_csv_and_trial_log() -> None:
+    path = SENS_DIR / "risk_matched_passive_benchmark.csv"
+    assert path.exists(), f"Missing {path}"
+    df = pd.read_csv(path)
+    assert not df.empty
+    assert set(df["window"].unique()) >= {"2016_2025", "2007_2015_apr"}
+
+    p3020 = df[df["strategy"] == "passive_30_20_50"]
+    assert len(p3020) == 2
+    for _, row in p3020.iterrows():
+        assert 0.045 <= float(row["ann_vol"]) <= 0.065, f"Expected ~5.3-5.9% vol, got {row['ann_vol']}"
+        assert np.isclose(float(row["avg_cash_weight"]), 0.50, atol=1e-6)
+        assert np.isfinite(float(row["net_cagr"]))
+        assert np.isfinite(float(row["max_drawdown"]))
+        assert np.isfinite(float(row["cash_excess_sharpe"]))
+
+    tlog = pd.read_csv(SENS_DIR / "full_trial_log.csv")
+    p_trials = tlog[tlog["strategy_id"] == "passive_30_20_50"]
+    assert set(p_trials["window"]) >= {"2016_2025", "2007_2015_apr"}
+    assert (p_trials["category"] == "benchmark").all()
+
+
+def test_sensitivity_script_architecture_and_drifted_cash_turnover() -> None:
+    """No script-to-script or private-helper imports; BIL cash-leg turnover uses pre-trade drifted cash weights."""
+    from scripts import run_phase3_sensitivity_and_inference as sens_mod
+    from src import backtest
+
+    for rel in (
+        "scripts/prepare_frozen_dataset.py",
+        "scripts/run_phase1_audit.py",
+        "scripts/run_frozen_2x2.py",
+        "scripts/run_phase3_sensitivity_and_inference.py",
+    ):
+        src_text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "_download_yahoo_v8_chart_prices" not in src_text, f"Private Yahoo helper call in {rel}"
+        assert "evaluation._sharpe_daily" not in src_text, f"Private _sharpe_daily call in {rel}"
+        assert "evaluation._excess_returns" not in src_text, f"Private _excess_returns call in {rel}"
+    sens_text = (REPO_ROOT / "scripts/run_phase3_sensitivity_and_inference.py").read_text(encoding="utf-8")
+    assert "from scripts import run_frozen_2x2" not in sens_text
+
+    # Exact drifted cash turnover test on a 2-rebalance synthetic run where target cash stays 0.50
+    dates = pd.bdate_range("2024-01-02", periods=14)
+    returns = pd.DataFrame(0.0, index=dates, columns=["A", "B"])
+    cash = pd.Series(0.0, index=dates, name="cash_return")
+    returns.iloc[7, 0] = 0.20
+    cash.iloc[7] = 0.02
+    returns.iloc[10, 0] = -0.20
+    returns.iloc[11, 0] = 0.10
+    cash.iloc[11] = 0.01
+
+    def _half_cash(tr, vr, pw, cfg):
+        return {"weights": pd.Series({"A": 0.50, "B": 0.00}), "forecast_vol": 0.10}
+
+    cfg = {
+        "train_window": 4,
+        "val_window": 2,
+        "rebalance_freq": 4,
+        "transaction_cost_bps": 5.0,
+        "no_trade_band_l1": 0.0,
+        "execution_mode": "realistic",
+        "drift_weights": True,
+        "execution_lag_days": 1,
+        "allow_cash_sleeve": True,
+    }
+    art = backtest.run_rolling_backtest(returns, {"half_cash": _half_cash}, cfg, cash_returns=cash)
+    rb_no_cash_col = art["rebalance_results"].drop(columns=["cash_turnover", "pre_trade_cash_weight"])
+
+    net_drifted, avg_cash_turn = sens_mod._rebuild_net_returns_with_tbill_leg(
+        art["gross_daily_returns"],
+        rb_no_cash_col,
+        risky_cost_bps=5.0,
+        tbill_leg_cost_bps=10.0,
+        cash_returns=cash,
+        daily_weights_history=art["daily_weights_history"],
+    )
+    expected_cash_turn_1 = abs(0.50 - 0.51 / 0.99)
+    expected_avg = (0.50 + expected_cash_turn_1) / 2.0
+    assert np.isclose(avg_cash_turn["half_cash"], expected_avg, rtol=1e-12)
+    # Undrifted np.diff would have charged 0 cost on Reb 1; drifted charges expected_cash_turn_1 * 10 bps
+    diff_day11 = float(art["daily_returns"]["half_cash"].loc[dates[11]] - net_drifted["half_cash"].loc[dates[11]])
+    assert np.isclose(diff_day11, expected_cash_turn_1 * 10.0 / 10_000.0, rtol=1e-12)
+
 
 def test_full_trial_log_and_deflated_sharpe_consistency() -> None:
     log_path = SENS_DIR / "full_trial_log.csv"
@@ -211,6 +335,15 @@ def test_full_trial_log_and_deflated_sharpe_consistency() -> None:
     assert len(trial_df) >= 120, f"Expected >= 120 logged trials, got {len(trial_df)}"
     assert trial_df["trial_id"].is_unique
     assert {"phase1_audit", "phase3_2x2", "phase3_sensitivity"} <= set(trial_df["phase"].unique())
+
+    # Synchronized with results/phase3_2x2/trial_log.{csv,jsonl} per frozen_experiment_spec.md:205
+    p3_trial_csv = PHASE3_DIR / "trial_log.csv"
+    p3_trial_jsonl = PHASE3_DIR / "trial_log.jsonl"
+    assert p3_trial_csv.exists() and p3_trial_jsonl.exists()
+    p3_trial_df = pd.read_csv(p3_trial_csv)
+    assert len(p3_trial_df) >= 90
+    pd.testing.assert_frame_equal(p3_trial_df, trial_df)
+    assert p3_trial_jsonl.read_text(encoding="utf-8") == (SENS_DIR / "full_trial_log.jsonl").read_text(encoding="utf-8")
 
     # DSR table covers all 8 strategies across both windows and matches full trial count N
     assert set(dsr_df["window"].unique()) >= {"2016_2025", "2007_2015_apr"}
@@ -285,10 +418,11 @@ def test_research_note_jean_mandate_complete_and_consistent() -> None:
     ):
         assert token in text, f"Research note missing verified datum: {token}"
 
-    # Covers statistical power / regime caveats, stress windows, and sensitivity findings
+    # Covers statistical power / regime caveats, stress windows, risk-matched passive, and sensitivity findings
     lower = text.lower()
-    for concept in ("bootstrap", "deflated sharpe", "no_trade_band_l1", "2008", "2022", "bil"):
+    for concept in ("bootstrap", "deflated sharpe", "no_trade_band_l1", "2008", "2022", "bil", "passive_30_20_50"):
         assert concept in lower, f"Research note missing required section/concept: {concept}"
+    assert "0.371" in text and "0.755" in text, "Research note missing reconciled 50 bps Sharpe values (0.371 / 0.755)"
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +448,8 @@ def test_jean_feasibility_memo_concise_verified_and_actionable() -> None:
         f"{sum_dev.loc['trend_12m_drmv', 'net_cagr'] * 100:.2f}%",
         f"{sum_str.loc['trend_12m_drmv', 'net_cagr'] * 100:.2f}%",
         "13.48%",
+        "passive_30_20_50",
+        "6.05%",
     ):
         assert verified_num in text, f"Memo missing verified figure: {verified_num}"
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -78,48 +78,79 @@ def compute_config_hash(config: dict[str, Any] | object) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def validate_trial_record(record: dict[str, Any]) -> dict[str, Any]:
-    """Validate and order a single trial-log dictionary against the 19-column schema."""
+def _to_float(value: Any) -> float:
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return float("nan")
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+@dataclass(slots=True)
+class TrialRecord:
+    """Typed 19-column trial-log record matching frozen_experiment_spec.md Section 6."""
+
+    trial_id: str
+    timestamp_utc: str
+    ticket: str
+    phase: str
+    window: str
+    strategy_id: str
+    category: str
+    config_hash: str
+    cost_bps: float
+    execution_lag_days: int
+    no_trade_band_l1: float
+    parameter_notes: str
+    net_cagr: float
+    ann_vol: float
+    cash_excess_sharpe: float
+    daily_sharpe_excess: float
+    max_drawdown: float
+    cvar_5pct: float
+    avg_turnover: float
+
+    def __post_init__(self) -> None:
+        self.trial_id = str(self.trial_id)
+        self.timestamp_utc = str(self.timestamp_utc)
+        self.ticket = str(self.ticket)
+        self.phase = str(self.phase)
+        self.window = str(self.window)
+        self.strategy_id = str(self.strategy_id)
+        self.category = str(self.category)
+        if self.category not in ALLOWED_CATEGORIES:
+            raise ValueError(
+                f"Invalid trial category '{self.category}'. Allowed values: {sorted(ALLOWED_CATEGORIES)}"
+            )
+        self.config_hash = str(self.config_hash)
+        self.cost_bps = _to_float(self.cost_bps)
+        self.execution_lag_days = int(self.execution_lag_days)
+        self.no_trade_band_l1 = _to_float(self.no_trade_band_l1)
+        self.parameter_notes = str(self.parameter_notes)
+        self.net_cagr = _to_float(self.net_cagr)
+        self.ann_vol = _to_float(self.ann_vol)
+        self.cash_excess_sharpe = _to_float(self.cash_excess_sharpe)
+        self.daily_sharpe_excess = _to_float(self.daily_sharpe_excess)
+        self.max_drawdown = _to_float(self.max_drawdown)
+        self.cvar_5pct = _to_float(self.cvar_5pct)
+        self.avg_turnover = _to_float(self.avg_turnover)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {col: getattr(self, col) for col in TRIAL_LOG_COLUMNS}
+
+
+def validate_trial_record(record: dict[str, Any] | TrialRecord) -> dict[str, Any]:
+    """Validate and order a single trial-log record against the 19-column schema."""
+
+    if isinstance(record, TrialRecord):
+        return record.to_dict()
 
     missing = [col for col in TRIAL_LOG_COLUMNS if col not in record]
     if missing:
         raise ValueError(f"Trial record is missing required columns: {missing}")
 
-    category = str(record["category"])
-    if category not in ALLOWED_CATEGORIES:
-        raise ValueError(
-            f"Invalid trial category '{category}'. Allowed values: {sorted(ALLOWED_CATEGORIES)}"
-        )
-
-    def _to_float(value: Any) -> float:
-        if value is None or (isinstance(value, float) and np.isnan(value)):
-            return float("nan")
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return float("nan")
-
-    return {
-        "trial_id": str(record["trial_id"]),
-        "timestamp_utc": str(record["timestamp_utc"]),
-        "ticket": str(record["ticket"]),
-        "phase": str(record["phase"]),
-        "window": str(record["window"]),
-        "strategy_id": str(record["strategy_id"]),
-        "category": category,
-        "config_hash": str(record["config_hash"]),
-        "cost_bps": _to_float(record["cost_bps"]),
-        "execution_lag_days": int(record["execution_lag_days"]),
-        "no_trade_band_l1": _to_float(record["no_trade_band_l1"]),
-        "parameter_notes": str(record["parameter_notes"]),
-        "net_cagr": _to_float(record["net_cagr"]),
-        "ann_vol": _to_float(record["ann_vol"]),
-        "cash_excess_sharpe": _to_float(record["cash_excess_sharpe"]),
-        "daily_sharpe_excess": _to_float(record["daily_sharpe_excess"]),
-        "max_drawdown": _to_float(record["max_drawdown"]),
-        "cvar_5pct": _to_float(record["cvar_5pct"]),
-        "avg_turnover": _to_float(record["avg_turnover"]),
-    }
+    return TrialRecord(**{col: record[col] for col in TRIAL_LOG_COLUMNS}).to_dict()
 
 
 def build_trial_record(
@@ -146,32 +177,30 @@ def build_trial_record(
 ) -> dict[str, Any]:
     """Construct and validate a single 19-column trial record."""
 
-    return validate_trial_record(
-        {
-            "trial_id": trial_id,
-            "timestamp_utc": timestamp_utc or utc_now_iso(),
-            "ticket": ticket,
-            "phase": phase,
-            "window": window,
-            "strategy_id": strategy_id,
-            "category": category,
-            "config_hash": config_hash,
-            "cost_bps": cost_bps,
-            "execution_lag_days": execution_lag_days,
-            "no_trade_band_l1": no_trade_band_l1,
-            "parameter_notes": parameter_notes,
-            "net_cagr": net_cagr,
-            "ann_vol": ann_vol,
-            "cash_excess_sharpe": cash_excess_sharpe,
-            "daily_sharpe_excess": daily_sharpe_excess,
-            "max_drawdown": max_drawdown,
-            "cvar_5pct": cvar_5pct,
-            "avg_turnover": avg_turnover,
-        }
-    )
+    return TrialRecord(
+        trial_id=trial_id,
+        timestamp_utc=timestamp_utc or utc_now_iso(),
+        ticket=ticket,
+        phase=phase,
+        window=window,
+        strategy_id=strategy_id,
+        category=category,
+        config_hash=config_hash,
+        cost_bps=cost_bps,
+        execution_lag_days=execution_lag_days,
+        no_trade_band_l1=no_trade_band_l1,
+        parameter_notes=parameter_notes,
+        net_cagr=net_cagr,
+        ann_vol=ann_vol,
+        cash_excess_sharpe=cash_excess_sharpe,
+        daily_sharpe_excess=daily_sharpe_excess,
+        max_drawdown=max_drawdown,
+        cvar_5pct=cvar_5pct,
+        avg_turnover=avg_turnover,
+    ).to_dict()
 
 
-def records_to_dataframe(records: list[dict[str, Any]] | pd.DataFrame) -> pd.DataFrame:
+def records_to_dataframe(records: list[dict[str, Any] | TrialRecord] | pd.DataFrame) -> pd.DataFrame:
     """Validate records or a DataFrame and return a DataFrame with exact 19-column order."""
 
     if isinstance(records, pd.DataFrame):

@@ -363,6 +363,7 @@ def run_rolling_backtest(
 
     previous_weights_at_signal: dict[str, pd.Series | None] = {name: None for name in strategies}
     previous_weights_at_fill: dict[str, pd.Series | None] = {name: None for name in strategies}
+    previous_cash_at_fill: dict[str, float | None] = {name: None for name in strategies}
     last_executed_weights: dict[str, pd.Series | None] = {name: None for name in strategies}
     previous_epsilons: dict[str, float | None] = {name: None for name in strategies}
 
@@ -445,6 +446,13 @@ def run_rolling_backtest(
             )
             weights = execution["weights"]
             cash_weight = float(max(0.0, 1.0 - float(weights.sum()))) if allow_cash_sleeve else 0.0
+            pre_trade_cash = previous_cash_at_fill[name]
+            if allow_cash_sleeve:
+                cash_turnover = (
+                    abs(cash_weight - pre_trade_cash) if pre_trade_cash is not None else abs(cash_weight)
+                )
+            else:
+                cash_turnover = 0.0
             turnover = float(execution["executed_turnover"])
             transaction_cost = turnover * transaction_cost_bps / 10_000.0
 
@@ -461,6 +469,7 @@ def run_rolling_backtest(
                 period_daily_weights = sim["daily_weights"]
                 next_prev_signal = sim["weights_at_signal"]
                 next_prev_fill = sim["weights_at_end"]
+                next_prev_cash_fill = float(sim["cash_at_end"])
             else:
                 hold_slice_filled = hold_slice.fillna(0.0)
                 gross_realized_returns = (hold_slice_filled @ weights).rename(name)
@@ -473,6 +482,7 @@ def run_rolling_backtest(
                 )
                 next_prev_signal = weights
                 next_prev_fill = weights
+                next_prev_cash_fill = cash_weight
 
             realized_returns = gross_realized_returns.copy()
             if not gross_realized_returns.empty:
@@ -526,6 +536,8 @@ def run_rolling_backtest(
                     "turnover": turnover,
                     "pre_trade_drift_l1": pre_trade_drift_l1,
                     "cash_weight": cash_weight,
+                    "pre_trade_cash_weight": pre_trade_cash if pre_trade_cash is not None else np.nan,
+                    "cash_turnover": float(cash_turnover),
                     "transaction_cost": transaction_cost,
                     "hold_period_return": float((1.0 + realized_returns).prod() - 1.0) if not realized_returns.empty else np.nan,
                     "gross_hold_period_return": float((1.0 + gross_realized_returns).prod() - 1.0)
@@ -551,6 +563,7 @@ def run_rolling_backtest(
             gross_daily_return_store[name].append(gross_realized_returns)
             previous_weights_at_signal[name] = next_prev_signal
             previous_weights_at_fill[name] = next_prev_fill
+            previous_cash_at_fill[name] = next_prev_cash_fill
             last_executed_weights[name] = weights
             if pd.notna(result.get("chosen_epsilon", np.nan)):
                 previous_epsilons[name] = float(result["chosen_epsilon"])

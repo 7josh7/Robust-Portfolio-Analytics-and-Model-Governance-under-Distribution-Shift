@@ -9,7 +9,6 @@ backtests are run.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 import tempfile
@@ -33,6 +32,7 @@ from src.data import (  # noqa: E402
     download_price_data,
     largest_absolute_moves,
     load_or_download_tbill_series,
+    sha256_file,
     split_adjusted_jump_flags,
 )
 
@@ -43,14 +43,6 @@ DEFAULT_TBILL_FETCH_START = "2002-12-15"
 DEFAULT_END = "2025-12-31"
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "data" / "frozen_2007_2025"
 DEFAULT_RAW_REFERENCE = REPO_ROOT / "data" / "raw_prices.parquet"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _fetch_tbill_with_provenance(

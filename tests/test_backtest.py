@@ -525,11 +525,17 @@ def test_run_rolling_backtest_realistic_drift_lag_cash_and_zero_lookahead() -> N
     # Lag day 10 earns OLD drifted weight return
     assert np.isclose(float(gross.loc[dates[10]]), (0.60 / 1.11) * (-0.20), rtol=1e-12)
 
-    # Pre-trade drift at day 10 close: w_A_pre = 0.48 / 0.99; turnover to return to 0.50 = 0.015 / 0.99
+    # Pre-trade drift at day 10 close: w_A_pre = 0.48 / 0.99, cash_pre = 0.51 / 0.99
+    # Turnover to return to (0.50 risky, 0.50 cash) = 0.015 / 0.99 on both legs
     expected_drift = abs(0.48 / 0.99 - 0.50)
+    expected_pre_cash = 0.51 / 0.99
+    expected_cash_turn = abs(0.50 - expected_pre_cash)
     assert np.isclose(float(rb.iloc[1]["pre_trade_drift_l1"]), expected_drift, rtol=1e-12)
     assert np.isclose(float(rb.iloc[1]["turnover"]), expected_drift, rtol=1e-12)
     assert np.isclose(float(rb.iloc[1]["cash_weight"]), 0.50, rtol=1e-12)
+    assert np.isclose(float(rb.iloc[1]["pre_trade_cash_weight"]), expected_pre_cash, rtol=1e-12)
+    assert np.isclose(float(rb.iloc[1]["cash_turnover"]), expected_cash_turn, rtol=1e-12)
+    assert np.isclose(float(rb.iloc[0]["cash_turnover"]), 0.50, rtol=1e-12)
 
     # Day 11 (first_return_date of Reb 1) earns new weights minus Reb 1 cost
     expected_cost_1 = expected_drift * 10.0 / 10_000.0
@@ -787,4 +793,48 @@ def test_load_or_download_tbill_series_falls_back_to_yahoo_irx_on_fred_timeout(m
     assert series.name == "DTB3"
     assert np.isclose(float(series.loc[pd.Timestamp("2024-01-02")]), 5.22)
     assert np.isclose(float(series.loc[pd.Timestamp("2024-01-03")]), 5.24)
+
+
+def test_public_sha256_file_and_download_yahoo_v8_prices(monkeypatch, tmp_path) -> None:
+    import requests
+
+    sample_file = tmp_path / "sample.bin"
+    sample_file.write_bytes(b"jean-mandate-spec")
+    # Independent known SHA-256 of b"jean-mandate-spec"
+    import hashlib
+
+    expected_hex = hashlib.sha256(b"jean-mandate-spec").hexdigest()
+    assert data_mod.sha256_file(sample_file) == expected_hex
+    assert data_mod.sha256_file(str(sample_file)) == expected_hex
+
+    ts = [int(pd.Timestamp("2024-01-02 14:30:00", tz="UTC").timestamp())]
+    payload = {
+        "chart": {
+            "result": [
+                {
+                    "timestamp": ts,
+                    "indicators": {
+                        "quote": [{"close": [91.50]}],
+                        "adjclose": [{"adjclose": [91.42]}],
+                    },
+                }
+            ],
+            "error": None,
+        }
+    }
+
+    class _FakeResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return payload
+
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: _FakeResp())
+    df = data_mod.download_yahoo_v8_prices(["BIL"], start="2024-01-01", end="2024-01-05", auto_adjust=True)
+    assert list(df.columns) == ["BIL"]
+    assert np.allclose(df["BIL"].to_numpy(), [91.42])
+
 

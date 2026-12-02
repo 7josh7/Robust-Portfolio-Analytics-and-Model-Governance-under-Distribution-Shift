@@ -75,6 +75,42 @@ def _vectorized_max_drawdown(samples: np.ndarray) -> np.ndarray:
     return (wealth / peak - 1.0).min(axis=1)
 
 
+def _align_with_cash(
+    series_map: dict[str, pd.Series],
+    cash_returns: pd.Series | None = None,
+) -> pd.DataFrame:
+    """Inner-join one or more numeric return series with optional dated cash returns."""
+
+    cols = [pd.to_numeric(s, errors="coerce").rename(name) for name, s in series_map.items()]
+    if cash_returns is not None:
+        cols.append(pd.to_numeric(cash_returns, errors="coerce").rename("rf"))
+    return pd.concat(cols, axis=1, join="inner").dropna()
+
+
+def _daily_sharpe_1d(values: np.ndarray) -> float:
+    """Non-annualized daily Sharpe ratio from a 1-D array of (excess) returns."""
+
+    if values.size == 0:
+        return np.nan
+    if np.allclose(values, 0.0, atol=1e-15):
+        return 0.0
+    if values.size < 2:
+        return np.nan
+    sd = float(np.std(values, ddof=1))
+    return float(np.mean(values) / sd) if sd > 1e-15 else np.nan
+
+
+def _daily_sharpe_rows(matrix: np.ndarray) -> np.ndarray:
+    """Row-wise non-annualized daily Sharpe ratio for a 2-D bootstrap matrix."""
+
+    mean = matrix.mean(axis=1)
+    sd = matrix.std(axis=1, ddof=1)
+    zero_rows = np.all(np.abs(matrix) <= 1e-15, axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = np.where(sd > 1e-15, mean / sd, np.nan)
+    return np.where(zero_rows, 0.0, out)
+
+
 def bootstrap_summary_table(
     daily_returns: pd.DataFrame,
     n_boot: int = 2000,
@@ -90,33 +126,19 @@ def bootstrap_summary_table(
     index_cache: dict[int, np.ndarray] = {}
     rows = []
     for name in daily_returns.columns:
+        joined = _align_with_cash({"r": daily_returns[name]}, cash_returns=cash_returns)
+        r = joined["r"]
+        values = r.to_numpy(dtype=float)
+        if len(values) not in index_cache:
+            index_cache[len(values)] = stationary_bootstrap_indices(len(values), avg_block, n_boot, rng)
+        idx = index_cache[len(values)]
+        samples = values[idx]
         if cash_returns is None:
-            r = daily_returns[name].dropna()
-            values = r.to_numpy(dtype=float)
-            if len(values) not in index_cache:
-                index_cache[len(values)] = stationary_bootstrap_indices(len(values), avg_block, n_boot, rng)
-            idx = index_cache[len(values)]
-            samples = values[idx]
             sr_dist = _vectorized_sharpe(samples)
             point_sr = sharpe_ratio(r)
         else:
-            joined = pd.concat(
-                [
-                    pd.to_numeric(daily_returns[name], errors="coerce").rename("r"),
-                    pd.to_numeric(cash_returns, errors="coerce").rename("rf"),
-                ],
-                axis=1,
-                join="inner",
-            ).dropna()
-            r = joined["r"]
             rf = joined["rf"]
-            values = r.to_numpy(dtype=float)
-            rf_values = rf.to_numpy(dtype=float)
-            if len(values) not in index_cache:
-                index_cache[len(values)] = stationary_bootstrap_indices(len(values), avg_block, n_boot, rng)
-            idx = index_cache[len(values)]
-            samples = values[idx]
-            excess_samples = samples - rf_values[idx]
+            excess_samples = samples - rf.to_numpy(dtype=float)[idx]
             sr_dist = _vectorized_cash_excess_sharpe(excess_samples)
             point_sr = cash_excess_sharpe(r, cash_returns=rf)
         ar_dist = _vectorized_ann_return(samples)
@@ -143,40 +165,29 @@ def bootstrap_summary_table(
 # Probabilistic and deflated Sharpe ratio (Bailey & Lopez de Prado, 2012/2014)
 # ---------------------------------------------------------------------------
 
-def _excess_returns(returns: pd.Series, cash_returns: pd.Series | None = None) -> pd.Series:
+def excess_returns(returns: pd.Series, cash_returns: pd.Series | None = None) -> pd.Series:
+    """Return cash-excess return series aligned on common non-null dates."""
+
+    joined = _align_with_cash({"r": returns}, cash_returns=cash_returns)
     if cash_returns is None:
-        return pd.to_numeric(returns, errors="coerce").dropna()
-    joined = pd.concat(
-        [
-            pd.to_numeric(returns, errors="coerce").rename("r"),
-            pd.to_numeric(cash_returns, errors="coerce").rename("rf"),
-        ],
-        axis=1,
-        join="inner",
-    ).dropna()
+        return joined["r"].rename(returns.name)
     return (joined["r"] - joined["rf"]).rename(returns.name)
 
 
 def _vectorized_cash_excess_sharpe(excess_samples: np.ndarray, periods_per_year: int = 252) -> np.ndarray:
-    mean = excess_samples.mean(axis=1)
-    sd = excess_samples.std(axis=1, ddof=1)
-    zero_rows = np.all(np.abs(excess_samples) <= 1e-15, axis=1)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        out = np.where(sd > 1e-15, (mean / sd) * np.sqrt(periods_per_year), np.nan)
-    return np.where(zero_rows, 0.0, out)
+    return _daily_sharpe_rows(excess_samples) * np.sqrt(periods_per_year)
 
 
-def _sharpe_daily(returns: pd.Series, cash_returns: pd.Series | None = None) -> float:
-    r = _excess_returns(returns, cash_returns=cash_returns)
-    if r.empty:
-        return np.nan
-    values = r.to_numpy(dtype=float)
-    if np.allclose(values, 0.0, atol=1e-15):
-        return 0.0
-    if len(values) < 2:
-        return np.nan
-    sd = float(np.std(values, ddof=1))
-    return float(np.mean(values) / sd) if sd > 1e-15 else np.nan
+def sharpe_daily(returns: pd.Series, cash_returns: pd.Series | None = None) -> float:
+    """Non-annualized daily (cash-excess) Sharpe ratio."""
+
+    r = excess_returns(returns, cash_returns=cash_returns)
+    return _daily_sharpe_1d(r.to_numpy(dtype=float))
+
+
+# Backward-compatible private aliases
+_excess_returns = excess_returns
+_sharpe_daily = sharpe_daily
 
 
 def probabilistic_sharpe_ratio(
@@ -186,11 +197,11 @@ def probabilistic_sharpe_ratio(
 ) -> float:
     """P[true SR > benchmark], adjusting for skewness and kurtosis (non-annualized SR)."""
 
-    r = _excess_returns(returns, cash_returns=cash_returns)
+    r = excess_returns(returns, cash_returns=cash_returns)
     n = len(r)
     if n < 2 or float(r.std(ddof=1)) <= 1e-15:
         return np.nan
-    sr = _sharpe_daily(r)
+    sr = sharpe_daily(r)
     skew = float(sstats.skew(r))
     kurt = float(sstats.kurtosis(r, fisher=False))
     denom_sq = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr**2
@@ -242,22 +253,16 @@ def jobson_korkie_memmel_test(
 ) -> dict[str, float]:
     """Jobson-Korkie (1981) test with the Memmel (2003) correction."""
 
+    joined = _align_with_cash({"a": returns_a, "b": returns_b}, cash_returns=cash_returns)
     if cash_returns is None:
-        joined = pd.concat([returns_a, returns_b], axis=1, join="inner").dropna()
-        ra, rb = joined.iloc[:, 0], joined.iloc[:, 1]
+        ra, rb = joined["a"], joined["b"]
     else:
-        joined = pd.concat(
-            [returns_a, returns_b, pd.to_numeric(cash_returns, errors="coerce")],
-            axis=1,
-            join="inner",
-        ).dropna()
-        rf = joined.iloc[:, 2]
-        ra = joined.iloc[:, 0] - rf
-        rb = joined.iloc[:, 1] - rf
+        ra = joined["a"] - joined["rf"]
+        rb = joined["b"] - joined["rf"]
     n = len(joined)
     if n < 2:
         return {"sr_diff_annualized": np.nan, "z_stat": np.nan, "p_value": np.nan}
-    sra, srb = _sharpe_daily(ra), _sharpe_daily(rb)
+    sra, srb = sharpe_daily(ra), sharpe_daily(rb)
     if float(ra.std(ddof=1)) <= 1e-15 or float(rb.std(ddof=1)) <= 1e-15:
         rho = np.nan
     else:
@@ -298,18 +303,14 @@ def bootstrap_sharpe_difference_test(
     against the recentered bootstrap distribution.
     """
 
+    joined = _align_with_cash({"a": returns_a, "b": returns_b}, cash_returns=cash_returns)
     if cash_returns is None:
-        joined = pd.concat([returns_a, returns_b], axis=1, join="inner").dropna()
-        va, vb = joined.iloc[:, 0].to_numpy(dtype=float), joined.iloc[:, 1].to_numpy(dtype=float)
+        va = joined["a"].to_numpy(dtype=float)
+        vb = joined["b"].to_numpy(dtype=float)
     else:
-        joined = pd.concat(
-            [returns_a, returns_b, pd.to_numeric(cash_returns, errors="coerce")],
-            axis=1,
-            join="inner",
-        ).dropna()
-        vrf = joined.iloc[:, 2].to_numpy(dtype=float)
-        va = joined.iloc[:, 0].to_numpy(dtype=float) - vrf
-        vb = joined.iloc[:, 1].to_numpy(dtype=float) - vrf
+        vrf = joined["rf"].to_numpy(dtype=float)
+        va = joined["a"].to_numpy(dtype=float) - vrf
+        vb = joined["b"].to_numpy(dtype=float) - vrf
     n = len(joined)
     if n < 2:
         return {
@@ -322,21 +323,8 @@ def bootstrap_sharpe_difference_test(
     rng = np.random.default_rng(seed)
     idx = stationary_bootstrap_indices(n, avg_block, n_boot, rng)
 
-    def _sr(x: np.ndarray) -> float:
-        if np.allclose(x, 0.0, atol=1e-15):
-            return 0.0
-        sd = x.std(ddof=1)
-        return float(x.mean() / sd) if sd > 1e-15 else np.nan
-
-    def _sr_rows(matrix: np.ndarray) -> np.ndarray:
-        zero_rows = np.all(np.abs(matrix) <= 1e-15, axis=1)
-        sd = matrix.std(axis=1, ddof=1)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            out = np.where(sd > 1e-15, matrix.mean(axis=1) / sd, np.nan)
-        return np.where(zero_rows, 0.0, out)
-
-    observed = _sr(va) - _sr(vb)
-    boot = _sr_rows(va[idx]) - _sr_rows(vb[idx])
+    observed = _daily_sharpe_1d(va) - _daily_sharpe_1d(vb)
+    boot = _daily_sharpe_rows(va[idx]) - _daily_sharpe_rows(vb[idx])
     boot = boot[np.isfinite(boot)]
     if boot.size == 0 or not np.isfinite(observed):
         return {
@@ -414,38 +402,32 @@ def paired_bootstrap_metrics_test(
 
     lo_q, hi_q = (1.0 - ci) / 2.0, 1.0 - (1.0 - ci) / 2.0
 
-    def _summarize_diff(observed: float, boot_diffs: np.ndarray) -> tuple[float, float, float]:
+    def _summarize_diff(
+        observed: float,
+        boot_diffs: np.ndarray,
+        method: str = "percentile",
+    ) -> tuple[float, float, float]:
         valid = boot_diffs[np.isfinite(boot_diffs)]
         if valid.size == 0 or not np.isfinite(observed):
             return np.nan, np.nan, np.nan
-        centered = valid - valid.mean()
-        p_val = float((np.abs(centered) >= abs(observed)).mean())
+        if method == "percentile":
+            p_val = float(min(1.0, 2.0 * min(np.mean(valid <= 0.0), np.mean(valid >= 0.0))))
+        else:
+            centered = valid - valid.mean()
+            p_val = float((np.abs(centered) >= abs(observed)).mean())
         return float(np.quantile(valid, lo_q)), float(np.quantile(valid, hi_q)), p_val
 
     rows = []
     for cand in candidates:
         for bench in benchmarks:
+            joined = _align_with_cash(
+                {"cand": daily_returns[cand], "bench": daily_returns[bench]},
+                cash_returns=cash_returns,
+            )
             if cash_returns is None:
-                joined = pd.concat(
-                    [
-                        pd.to_numeric(daily_returns[cand], errors="coerce").rename("cand"),
-                        pd.to_numeric(daily_returns[bench], errors="coerce").rename("bench"),
-                    ],
-                    axis=1,
-                    join="inner",
-                ).dropna()
                 rf_series: pd.Series | None = None
                 vrf = np.zeros(len(joined), dtype=float)
             else:
-                joined = pd.concat(
-                    [
-                        pd.to_numeric(daily_returns[cand], errors="coerce").rename("cand"),
-                        pd.to_numeric(daily_returns[bench], errors="coerce").rename("bench"),
-                        pd.to_numeric(cash_returns, errors="coerce").rename("rf"),
-                    ],
-                    axis=1,
-                    join="inner",
-                ).dropna()
                 rf_series = joined["rf"]
                 vrf = rf_series.to_numpy(dtype=float)
 
@@ -484,15 +466,15 @@ def paired_bootstrap_metrics_test(
 
             cagr_obs = annualized_return(ra) - annualized_return(rb)
             cagr_boot = _vectorized_ann_return(va[idx]) - _vectorized_ann_return(vb[idx])
-            cagr_lo, cagr_hi, cagr_p = _summarize_diff(cagr_obs, cagr_boot)
+            cagr_lo, cagr_hi, cagr_p = _summarize_diff(cagr_obs, cagr_boot, method="percentile")
 
             mdd_obs = max_drawdown(ra) - max_drawdown(rb)
             mdd_boot = _vectorized_max_drawdown(va[idx]) - _vectorized_max_drawdown(vb[idx])
-            mdd_lo, mdd_hi, mdd_p = _summarize_diff(mdd_obs, mdd_boot)
+            mdd_lo, mdd_hi, mdd_p = _summarize_diff(mdd_obs, mdd_boot, method="percentile")
 
             sr_obs = cash_excess_sharpe(ra, cash_returns=rf_series) - cash_excess_sharpe(rb, cash_returns=rf_series)
             sr_boot = _vectorized_cash_excess_sharpe(da[idx]) - _vectorized_cash_excess_sharpe(db[idx])
-            sr_lo, sr_hi, sr_p = _summarize_diff(sr_obs, sr_boot)
+            sr_lo, sr_hi, sr_p = _summarize_diff(sr_obs, sr_boot, method="centered")
 
             rows.append(
                 {
@@ -530,19 +512,14 @@ def newey_west_alpha(
 
     import statsmodels.api as sm
 
+    joined = _align_with_cash({"s": strategy_returns, "b": benchmark_returns}, cash_returns=cash_returns)
     if cash_returns is None:
-        joined = pd.concat([strategy_returns, benchmark_returns], axis=1, join="inner").dropna()
-        y = joined.iloc[:, 0].to_numpy(dtype=float)
-        x = sm.add_constant(joined.iloc[:, 1].to_numpy(dtype=float))
+        y = joined["s"].to_numpy(dtype=float)
+        x = sm.add_constant(joined["b"].to_numpy(dtype=float))
     else:
-        joined = pd.concat(
-            [strategy_returns, benchmark_returns, pd.to_numeric(cash_returns, errors="coerce")],
-            axis=1,
-            join="inner",
-        ).dropna()
-        rf = joined.iloc[:, 2].to_numpy(dtype=float)
-        y = joined.iloc[:, 0].to_numpy(dtype=float) - rf
-        x = sm.add_constant(joined.iloc[:, 1].to_numpy(dtype=float) - rf)
+        rf = joined["rf"].to_numpy(dtype=float)
+        y = joined["s"].to_numpy(dtype=float) - rf
+        x = sm.add_constant(joined["b"].to_numpy(dtype=float) - rf)
     model = sm.OLS(y, x).fit(cov_type="HAC", cov_kwds={"maxlags": lags})
     return {
         "alpha_annualized": float(model.params[0] * 252),
@@ -672,12 +649,16 @@ def rebuild_net_returns(
     gross_daily_returns: pd.DataFrame,
     rebalance_results: pd.DataFrame,
     cost_bps: float,
+    cash_leg_cost_bps: float = 0.0,
+    cash_turnover_col: str | None = None,
 ) -> pd.DataFrame:
     """Recompute net returns at an arbitrary linear cost from executed turnover.
 
-    Mirrors the engine's cost convention: turnover * bps / 10^4 deducted from
-    the first day of each holding window (``first_return_date`` when present,
-    falling back to the rebalance index date for legacy artifacts).
+    Mirrors the engine's cost convention: ``turnover * cost_bps / 10^4`` (plus
+    optional ``row[cash_turnover_col] * cash_leg_cost_bps / 10^4`` when modeling
+    a traded T-bill ETF leg such as BIL) deducted from the first day of each
+    holding window (``first_return_date`` when present, falling back to the
+    rebalance index date for legacy artifacts).
     """
 
     net = gross_daily_returns.copy()
@@ -685,12 +666,21 @@ def rebuild_net_returns(
         return net
     net_dates = pd.DatetimeIndex(pd.to_datetime(net.index))
     has_first_return_col = "first_return_date" in rebalance_results.columns
+    use_cash_leg = (
+        float(cash_leg_cost_bps) > 0.0
+        and cash_turnover_col is not None
+        and cash_turnover_col in rebalance_results.columns
+    )
 
     for strategy in net.columns:
         col_pos = net.columns.get_loc(strategy)
         strat_rb = rebalance_results[rebalance_results["strategy"] == strategy]
         for date, row in strat_rb.iterrows():
             cost = float(row["turnover"]) * float(cost_bps) / 10_000.0
+            if use_cash_leg and pd.notna(row[cash_turnover_col]):
+                cost += float(row[cash_turnover_col]) * float(cash_leg_cost_bps) / 10_000.0
+            if cost == 0.0:
+                continue
             use_first_return = has_first_return_col and pd.notna(row["first_return_date"])
             cost_date = pd.Timestamp(row["first_return_date"] if use_first_return else date)
             if use_first_return:

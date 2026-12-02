@@ -15,6 +15,7 @@ import pandas as pd
 
 from . import baselines, selection
 from .backtest import StrategyFunction
+from .baselines import project_capped_simplex
 from .features import herfindahl_index
 
 CORE_2X2_STRATEGIES: tuple[str, ...] = (
@@ -45,64 +46,6 @@ CREDIT_TICKERS: tuple[str, ...] = ("LQD", "HYG")
 REAL_ASSETS_TICKERS: tuple[str, ...] = ("GLD", "DBC", "VNQ")
 # Fixed-income sleeve per frozen_experiment_spec.md Section 5.1 (UST + IG credit)
 FIXED_INCOME_TICKERS: tuple[str, ...] = ("TLT", "IEF", "LQD")
-
-
-def project_capped_simplex(
-    weights: pd.Series,
-    upper_bound: float = 0.25,
-    target_sum: float = 1.0,
-) -> pd.Series:
-    """Project non-negative weights onto {0 <= w_i <= upper_bound, sum(w) == eff_sum}.
-
-    Eliminates ~1e-5 solver numerical overshoot (e.g. SCS/ECOS returning 0.25002)
-    while preserving optimal relative weights and enforcing the total-portfolio cap.
-    """
-
-    columns = weights.index
-    n = len(columns)
-    if n == 0:
-        return pd.Series(dtype=float, name="weight")
-
-    cap = float(upper_bound)
-    eff_sum = float(min(max(float(target_sum), 0.0), max(cap, 0.0) * n))
-    if eff_sum <= 1e-15 or cap <= 0.0:
-        return pd.Series(0.0, index=columns, name="weight", dtype=float)
-
-    w = pd.to_numeric(weights, errors="coerce").fillna(0.0).clip(lower=0.0).to_numpy(dtype=float)
-    total = float(w.sum())
-    if total <= 1e-15:
-        return pd.Series(eff_sum / n, index=columns, name="weight", dtype=float)
-
-    if w.max() <= cap + 1e-12 and abs(total - eff_sum) <= 1e-12:
-        return pd.Series(np.clip(w, 0.0, cap), index=columns, name="weight", dtype=float)
-
-    # Exact Euclidean/water-filling redistribution onto the capped simplex
-    out = np.zeros(n, dtype=float)
-    active = np.ones(n, dtype=bool)
-    remaining = eff_sum
-
-    # Scale raw weights to match target_sum before iterative capping
-    scaled = w * (eff_sum / total)
-    for _ in range(n + 2):
-        if not active.any() or remaining <= 1e-15:
-            break
-        active_vals = scaled[active]
-        val_sum = float(active_vals.sum())
-        if val_sum <= 1e-15:
-            provisional = np.full(int(active.sum()), remaining / float(active.sum()), dtype=float)
-        else:
-            provisional = remaining * (active_vals / val_sum)
-        over = provisional > cap + 1e-15
-        if not over.any():
-            out[active] = np.clip(provisional, 0.0, cap)
-            break
-        active_indices = np.where(active)[0]
-        capped_indices = active_indices[over]
-        out[capped_indices] = cap
-        active[capped_indices] = False
-        remaining = max(0.0, eff_sum - float(out[~active].sum()))
-
-    return pd.Series(out, index=columns, name="weight", dtype=float)
 
 
 def compute_trailing_trend_returns(
@@ -275,7 +218,7 @@ def always_eligible_capped_iv_strategy(
         total_budget=1.0,
     )
     eff_budget = min(1.0, cap * len(train_returns.columns))
-    result["weights"] = project_capped_simplex(result["weights"], upper_bound=cap, target_sum=eff_budget)
+    result["weights"] = project_capped_simplex(result["weights"], upper_bound=cap, total_budget=eff_budget)
     result["eligible_count"] = len(train_returns.columns)
     result["effective_budget"] = eff_budget
     return result
@@ -327,7 +270,7 @@ def always_eligible_drmv_strategy(
         simplex_upper_bound=simplex_cap,
         drmv_target_scale_override=drmv_target_scale,
     )
-    scaled_w = project_capped_simplex(result["weights"] * eff_budget, upper_bound=cap, target_sum=eff_budget)
+    scaled_w = project_capped_simplex(result["weights"] * eff_budget, upper_bound=cap, total_budget=eff_budget)
     result["weights"] = scaled_w
     if pd.notna(result.get("forecast_vol", np.nan)):
         result["forecast_vol"] = float(result["forecast_vol"]) * eff_budget
@@ -337,6 +280,41 @@ def always_eligible_drmv_strategy(
     result["eligible_count"] = n_active
     result["effective_budget"] = eff_budget
     return result
+
+
+def _trend_trivial_allocation(
+    train_returns: pd.DataFrame,
+    eligible: list[str],
+    eff_budget: float,
+) -> dict[str, Any] | None:
+    """Shared early-return payload when 0 or 1 assets pass the trend filter."""
+
+    all_cols = train_returns.columns
+    k = len(eligible)
+    if k == 0 or eff_budget <= 1e-12:
+        w = pd.Series(0.0, index=all_cols, name="weight", dtype=float)
+        return {
+            "weights": w,
+            "status": "trend_all_cash",
+            "objective_value": np.nan,
+            "forecast_vol": 0.0,
+            "expected_return": 0.0,
+            "eligible_count": 0,
+            "effective_budget": 0.0,
+        }
+    if k == 1:
+        w = pd.Series(0.0, index=all_cols, name="weight", dtype=float)
+        w.loc[eligible[0]] = eff_budget
+        return {
+            "weights": w,
+            "status": "trend_single_asset",
+            "objective_value": np.nan,
+            "forecast_vol": float((train_returns @ w).std() * np.sqrt(252)),
+            "expected_return": float(train_returns.mean() @ w),
+            "eligible_count": 1,
+            "effective_budget": eff_budget,
+        }
+    return None
 
 
 def trend_12m_capped_iv_strategy(
@@ -363,30 +341,9 @@ def trend_12m_capped_iv_strategy(
     k = info["eligible_count"]
     eff_budget = info["effective_budget"]
 
-    if k == 0 or eff_budget <= 1e-12:
-        w = pd.Series(0.0, index=all_cols, name="weight", dtype=float)
-        return {
-            "weights": w,
-            "status": "trend_all_cash",
-            "objective_value": np.nan,
-            "forecast_vol": 0.0,
-            "expected_return": 0.0,
-            "eligible_count": 0,
-            "effective_budget": 0.0,
-        }
-
-    if k == 1:
-        w = pd.Series(0.0, index=all_cols, name="weight", dtype=float)
-        w.loc[eligible[0]] = eff_budget
-        return {
-            "weights": w,
-            "status": "trend_single_asset",
-            "objective_value": np.nan,
-            "forecast_vol": float((train_returns @ w).std() * np.sqrt(252)),
-            "expected_return": float(train_returns.mean() @ w),
-            "eligible_count": 1,
-            "effective_budget": eff_budget,
-        }
+    trivial = _trend_trivial_allocation(train_returns, eligible, eff_budget)
+    if trivial is not None:
+        return trivial
 
     simplex_cap = min(1.0, cap / eff_budget)
     sub_res = baselines.fit_capped_inverse_volatility(
@@ -394,7 +351,7 @@ def trend_12m_capped_iv_strategy(
         upper_bound=simplex_cap,
         total_budget=1.0,
     )
-    scaled_sub = project_capped_simplex(sub_res["weights"] * eff_budget, upper_bound=cap, target_sum=eff_budget)
+    scaled_sub = project_capped_simplex(sub_res["weights"] * eff_budget, upper_bound=cap, total_budget=eff_budget)
     w = scaled_sub.reindex(all_cols).fillna(0.0).rename("weight")
     return {
         "weights": w,
@@ -432,30 +389,9 @@ def trend_12m_drmv_strategy(
     k = info["eligible_count"]
     eff_budget = info["effective_budget"]
 
-    if k == 0 or eff_budget <= 1e-12:
-        w = pd.Series(0.0, index=all_cols, name="weight", dtype=float)
-        return {
-            "weights": w,
-            "status": "trend_all_cash",
-            "objective_value": np.nan,
-            "forecast_vol": 0.0,
-            "expected_return": 0.0,
-            "eligible_count": 0,
-            "effective_budget": 0.0,
-        }
-
-    if k == 1:
-        w = pd.Series(0.0, index=all_cols, name="weight", dtype=float)
-        w.loc[eligible[0]] = eff_budget
-        return {
-            "weights": w,
-            "status": "trend_single_asset",
-            "objective_value": np.nan,
-            "forecast_vol": float((train_returns @ w).std() * np.sqrt(252)),
-            "expected_return": float(train_returns.mean() @ w),
-            "eligible_count": 1,
-            "effective_budget": eff_budget,
-        }
+    trivial = _trend_trivial_allocation(train_returns, eligible, eff_budget)
+    if trivial is not None:
+        return trivial
 
     simplex_cap = min(1.0, cap / eff_budget)
     prev_sub = _rescale_previous_weights_for_subset(previous_weights, eligible)
@@ -467,7 +403,7 @@ def trend_12m_drmv_strategy(
         simplex_upper_bound=simplex_cap,
         drmv_target_scale_override=drmv_target_scale,
     )
-    scaled_sub = project_capped_simplex(result["weights"] * eff_budget, upper_bound=cap, target_sum=eff_budget)
+    scaled_sub = project_capped_simplex(result["weights"] * eff_budget, upper_bound=cap, total_budget=eff_budget)
     w = scaled_sub.reindex(all_cols).fillna(0.0).rename("weight")
     result["weights"] = w
     if pd.notna(result.get("forecast_vol", np.nan)):
@@ -525,7 +461,7 @@ def shrinkage_min_var_strategy(
     result["weights"] = project_capped_simplex(
         result["weights"] * eff_budget,
         upper_bound=cap,
-        target_sum=eff_budget,
+        total_budget=eff_budget,
     )
     return result
 
@@ -545,6 +481,28 @@ def static_60_40_strategy(
     return {
         "weights": w,
         "status": "static",
+        "objective_value": np.nan,
+        "forecast_vol": float((train_returns @ w).std() * np.sqrt(252)),
+        "expected_return": float(train_returns.mean() @ w),
+    }
+
+
+def passive_30_20_50_strategy(
+    train_returns: pd.DataFrame,
+    val_returns: pd.DataFrame,
+    previous_weights: pd.Series | None,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Vol-matched passive stock-bond + T-bill benchmark (30% SPY / 20% IEF / 50% T-bill)."""
+    cols = train_returns.columns
+    if "SPY" not in cols or "IEF" not in cols:
+        raise ValueError("passive_30_20_50 benchmark requires both 'SPY' and 'IEF' in the active universe.")
+    w = pd.Series(0.0, index=cols, name="weight", dtype=float)
+    w.loc["SPY"] = 0.30
+    w.loc["IEF"] = 0.20
+    return {
+        "weights": w,
+        "status": "static_risk_matched",
         "objective_value": np.nan,
         "forecast_vol": float((train_returns @ w).std() * np.sqrt(252)),
         "expected_return": float(train_returns.mean() @ w),

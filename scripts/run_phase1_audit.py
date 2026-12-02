@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 import warnings
@@ -22,14 +21,6 @@ from src.config import BacktestConfig  # noqa: E402
 warnings.filterwarnings("ignore", category=FutureWarning)
 warnings.filterwarnings("ignore", message=".*A date index has been provided.*")
 warnings.filterwarnings("ignore", message=".*Maximum Likelihood optimization failed.*")
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def ensure_tbill_cache(
@@ -211,7 +202,7 @@ def run_phase1_audit() -> dict[str, Any]:
     # Optional cross-check of BIL ETF total return vs T-bill proxy over 2016-2025
     bil_crosscheck: dict[str, Any] = {}
     try:
-        bil_prices = data._download_yahoo_v8_chart_prices(
+        bil_prices = data.download_yahoo_v8_prices(
             tickers=["BIL"],
             start="2015-12-20",
             end="2025-12-31",
@@ -638,7 +629,7 @@ def run_phase1_audit() -> dict[str, Any]:
 
     provenance = {
         "raw_prices_path": str(legacy_cfg.raw_data_path),
-        "raw_prices_sha256": sha256_file(raw_prices_path),
+        "raw_prices_sha256": data.sha256_file(raw_prices_path),
         "raw_prices_bytes": int(raw_prices_path.stat().st_size),
         "raw_prices_shape": [int(prices_raw.shape[0]), int(prices_raw.shape[1])],
         "raw_prices_start": str(prices_raw.index.min().date()),
@@ -658,7 +649,7 @@ def run_phase1_audit() -> dict[str, Any]:
             (audited_artifacts["rebalance_results"]["strategy"] == "equal_weight").sum()
         ),
         "tbill_path": str(tbill_path.relative_to(PROJECT_ROOT)).replace("\\", "/"),
-        "tbill_sha256": sha256_file(tbill_path),
+        "tbill_sha256": data.sha256_file(tbill_path),
         "tbill_source": tbill_source,
         "tbill_observations": int(len(tbill_yields)),
         "tbill_start": str(tbill_yields.index.min().date()),
