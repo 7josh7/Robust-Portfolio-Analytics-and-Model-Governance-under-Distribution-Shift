@@ -313,5 +313,100 @@ def test_build_volatility_regimes_splits_calm_and_stressed() -> None:
     assert regimes.iloc[15] == "calm"
 
 
+def test_public_excess_returns_and_sharpe_daily() -> None:
+    dates = pd.bdate_range("2024-01-02", periods=6)
+    rf = pd.Series([0.0002] * 6, index=dates, name="rf")
+    r = pd.Series([0.0012, -0.0008, 0.0022, 0.0002, 0.0032, -0.0008], index=dates, name="p")
+
+    ex = eval_mod.excess_returns(r, cash_returns=rf)
+    expected_ex = pd.Series([0.001, -0.001, 0.002, 0.0, 0.003, -0.001], index=dates, name="p")
+    pd.testing.assert_series_equal(ex, expected_ex, atol=1e-12)
+
+    expected_sr_d = float(expected_ex.mean() / expected_ex.std(ddof=1))
+    assert np.isclose(eval_mod.sharpe_daily(r, cash_returns=rf), expected_sr_d, rtol=1e-12)
+    assert eval_mod.sharpe_daily(rf, cash_returns=rf) == 0.0
+    # Backward-compatible private aliases preserved
+    assert eval_mod._excess_returns is eval_mod.excess_returns
+    assert eval_mod._sharpe_daily is eval_mod.sharpe_daily
+
+
+def test_rebuild_net_returns_charges_optional_cash_leg_cost() -> None:
+    dates = pd.bdate_range("2024-01-02", periods=6)
+    gross = pd.DataFrame({"trend": [0.01, 0.02, -0.01, 0.005, 0.003, 0.002]}, index=dates)
+    rebal = pd.DataFrame(
+        {
+            "strategy": ["trend", "trend"],
+            "first_return_date": [dates[0], dates[3]],
+            "turnover": [0.40, 0.20],
+            "cash_turnover": [0.60, 0.15],
+        },
+        index=[dates[0], dates[2]],
+    )
+
+    net = eval_mod.rebuild_net_returns(
+        gross,
+        rebal,
+        cost_bps=5.0,
+        cash_leg_cost_bps=10.0,
+        cash_turnover_col="cash_turnover",
+    )
+    expected = gross.copy()
+    expected.iloc[0, 0] -= (0.40 * 5.0 + 0.60 * 10.0) / 10_000.0
+    expected.iloc[3, 0] -= (0.20 * 5.0 + 0.15 * 10.0) / 10_000.0
+    pd.testing.assert_frame_equal(net, expected, atol=1e-15, rtol=1e-15)
+
+
+def test_paired_bootstrap_metrics_mdd_and_cagr_pvalues_consistent_with_95pct_ci() -> None:
+    """Percentile-consistent p-values for mdd_diff and cagr_diff never contradict their 95% CIs."""
+    rng = np.random.default_rng(7)
+    n = 500
+    dates = pd.bdate_range("2020-01-02", periods=n)
+    rf = pd.Series(0.0001, index=dates, name="rf")
+
+    # Skewed single-episode crisis where ~4% of bootstrap resamples miss the crash block,
+    # making the 95% percentile CI span zero while a naive centered p-value reports p < 0.05.
+    bench = pd.Series(rng.normal(0.0002, 0.005, size=n), index=dates)
+    bench.iloc[240:250] = -0.028  # single localized crash episode
+    cand_close = pd.Series(rng.normal(0.0002, 0.005, size=n), index=dates)
+    cand_close.iloc[240:250] = -0.004  # avoids crash episode
+    cand_strong = pd.Series(rng.normal(0.0003, 0.002, size=n), index=dates)
+
+    daily = pd.DataFrame(
+        {"cand_close": cand_close, "cand_strong": cand_strong, "bench": bench},
+        index=dates,
+    )
+    res = eval_mod.paired_bootstrap_metrics_test(
+        daily_returns=daily,
+        candidates=["cand_close", "cand_strong"],
+        benchmarks=["bench"],
+        cash_returns=rf,
+        n_boot=2000,
+        avg_block=21.0,
+        seed=7,
+        ci=0.95,
+    )
+
+    row_close = res[res["candidate"] == "cand_close"].iloc[0]
+    # Verify our test fixture genuinely creates a 95% CI spanning zero for mdd_diff
+    assert float(row_close["mdd_diff_ci_lo"]) <= 0.0 <= float(row_close["mdd_diff_ci_hi"])
+
+    for _, row in res.iterrows():
+        for metric in ("mdd_diff", "cagr_diff"):
+            lo = float(row[f"{metric}_ci_lo"])
+            hi = float(row[f"{metric}_ci_hi"])
+            pval = float(row[f"{metric}_p_value"])
+            assert 0.0 <= pval <= 1.0
+            ci_spans_zero = lo <= 0.0 <= hi
+            if ci_spans_zero:
+                assert pval >= 0.05 - 1e-12, (
+                    f"Contradiction for {row['candidate']} {metric}: 95% CI [{lo:.4f}, {hi:.4f}] spans 0 but p={pval:.4f} < 0.05"
+                )
+            else:
+                assert pval <= 0.05 + 1e-12, (
+                    f"Contradiction for {row['candidate']} {metric}: 95% CI [{lo:.4f}, {hi:.4f}] excludes 0 but p={pval:.4f} > 0.05"
+                )
+
+
+
 
 

@@ -528,5 +528,130 @@ def test_exported_phase3_2x2_artifacts_constraints_and_trial_log() -> None:
     assert meta["configs"]["2007_2015_apr"]["oos_start"] == "2007-04-10"
 
 
+def test_baselines_project_capped_simplex_worked_examples_and_overshoot_cleanup() -> None:
+    """Shared baselines.project_capped_simplex matches water-filling worked examples and clips solver overshoot."""
+    raw = pd.Series({"A0": 1000.0, "A1": 100.0, "A2": 50.0, "A3": 50.0, "A4": 25.0}, name="weight")
+    proj = baselines.project_capped_simplex(raw, upper_bound=0.30, total_budget=1.0)
+    expected = pd.Series({"A0": 0.30, "A1": 0.30, "A2": 0.16, "A3": 0.16, "A4": 0.08}, name="weight")
+    pd.testing.assert_series_equal(proj, expected, atol=1e-12, rtol=1e-12)
+
+    # Solver numerical overshoot above 0.25 gets redistributed cleanly
+    overshoot = pd.Series({"A": 0.25008, "B": 0.24996, "C": 0.24996, "D": 0.25000})
+    cleaned = baselines.project_capped_simplex(overshoot, upper_bound=0.25, total_budget=1.0)
+    assert float(cleaned.max()) <= 0.25 + 1e-12
+    assert np.isclose(float(cleaned.sum()), 1.0, atol=1e-12)
+
+    # Partial budget & cap saturation
+    partial = baselines.project_capped_simplex(pd.Series({"X": 0.9, "Y": 0.1}), upper_bound=0.25, total_budget=0.80)
+    pd.testing.assert_series_equal(partial, pd.Series({"X": 0.25, "Y": 0.25}, name="weight"), atol=1e-12)
+
+    # strategies_2x2 re-uses baselines.project_capped_simplex
+    assert strategies_2x2.project_capped_simplex is baselines.project_capped_simplex
+
+
+def test_passive_30_20_50_strategy_exact_weights_and_cash_sleeve() -> None:
+    """passive_30_20_50 holds 30% SPY, 20% IEF, and 50% T-bill cash under realistic execution."""
+    dates = pd.bdate_range("2020-01-02", periods=30)
+    rng = np.random.default_rng(13)
+    returns = pd.DataFrame(
+        {
+            "SPY": rng.normal(0.0005, 0.012, size=30),
+            "IEF": rng.normal(0.0002, 0.004, size=30),
+            "GLD": rng.normal(0.0003, 0.007, size=30),
+        },
+        index=dates,
+    )
+    cash = pd.Series(0.00015, index=dates, name="cash_return")
+    cfg = {
+        "train_window": 8,
+        "val_window": 4,
+        "rebalance_freq": 5,
+        "transaction_cost_bps": 5.0,
+        "no_trade_band_l1": 0.0,
+        "full_rebalance_band_l1": 0.0,
+        "execution_mode": "realistic",
+        "drift_weights": True,
+        "execution_lag_days": 1,
+        "allow_cash_sleeve": True,
+    }
+    art = backtest.run_rolling_backtest(
+        returns,
+        {"passive_30_20_50": strategies_2x2.passive_30_20_50_strategy},
+        cfg,
+        cash_returns=cash,
+    )
+    w_hist = art["weights_history"]["passive_30_20_50"]
+    rb = art["rebalance_results"]
+    assert np.allclose(w_hist["SPY"].to_numpy(), 0.30, atol=1e-12)
+    assert np.allclose(w_hist["IEF"].to_numpy(), 0.20, atol=1e-12)
+    assert np.allclose(w_hist["GLD"].to_numpy(), 0.00, atol=1e-12)
+    assert np.allclose(rb["cash_weight"].to_numpy(), 0.50, atol=1e-12)
+
+
+def test_trial_record_dataclass_slots_schema_and_dataframe_roundtrip() -> None:
+    """TrialRecord is a slotted dataclass matching the 19-column schema and round-trips through records_to_dataframe."""
+    from dataclasses import fields, is_dataclass
+
+    from src import trial_log
+
+    assert is_dataclass(trial_log.TrialRecord)
+    assert hasattr(trial_log.TrialRecord, "__slots__")
+    assert tuple(f.name for f in fields(trial_log.TrialRecord)) == trial_log.TRIAL_LOG_COLUMNS
+
+    rec = trial_log.TrialRecord(
+        trial_id="P3-2016_2025-0001",
+        timestamp_utc="2026-12-01T22:00:00Z",
+        ticket="#6",
+        phase="phase3_2x2",
+        window="2016_2025",
+        strategy_id="trend_12m_drmv",
+        category="core_2x2",
+        config_hash="0123456789abcdef",
+        cost_bps=5.0,
+        execution_lag_days=1,
+        no_trade_band_l1=0.0,
+        parameter_notes="base",
+        net_cagr=0.0485,
+        ann_vol=0.0478,
+        cash_excess_sharpe=0.554,
+        daily_sharpe_excess=0.554 / np.sqrt(252.0),
+        max_drawdown=-0.1075,
+        cvar_5pct=-0.0073,
+        avg_turnover=0.159,
+    )
+    as_dict = rec.to_dict()
+    assert tuple(as_dict.keys()) == trial_log.TRIAL_LOG_COLUMNS
+    frame = trial_log.records_to_dataframe([rec])
+    assert list(frame.columns) == list(trial_log.TRIAL_LOG_COLUMNS)
+    assert frame.iloc[0]["trial_id"] == "P3-2016_2025-0001"
+
+    with pytest.raises(ValueError, match="category"):
+        trial_log.TrialRecord(**{**as_dict, "category": "bogus"})
+
+
+def test_experiment_io_shared_helpers_and_reexports() -> None:
+    """Shared manifest/data/window/CVaR helpers live in src.experiment_io and are re-exported by run_frozen_2x2."""
+    from pathlib import Path
+
+    from scripts import run_frozen_2x2
+    from src import experiment_io
+
+    manifest = experiment_io.verify_frozen_manifest(Path("data/frozen_2007_2025/manifest.json"))
+    assert "files" in manifest
+
+    dates = pd.bdate_range("2020-01-02", periods=60)
+    r_neg = pd.Series(np.full(60, -0.01), index=dates)
+    assert np.isclose(experiment_io.compute_cvar_horizon(r_neg, horizon_days=21), (0.99**21) - 1.0, atol=1e-12)
+
+    assert run_frozen_2x2.verify_frozen_manifest is experiment_io.verify_frozen_manifest
+    assert run_frozen_2x2.load_window_market_data is experiment_io.load_window_market_data
+    assert run_frozen_2x2.compute_cvar_horizon is experiment_io.compute_cvar_horizon
+    assert run_frozen_2x2.slice_window_artifacts is experiment_io.slice_window_artifacts
+    assert run_frozen_2x2.enrich_rebalance_results is experiment_io.enrich_rebalance_results
+
+
+
+
+
 
 

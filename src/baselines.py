@@ -58,6 +58,62 @@ def inverse_volatility_weight(returns: pd.DataFrame, floor: float = 1e-6) -> pd.
     return weights.rename("weight")
 
 
+def project_capped_simplex(
+    raw_weights: pd.Series,
+    upper_bound: float = 0.25,
+    total_budget: float = 1.0,
+) -> pd.Series:
+    """Project non-negative scores/weights onto {0 <= w_i <= upper_bound, sum(w) == eff_budget}.
+
+    Performs exact iterative water-filling redistribution so relative weights among
+    uncapped assets are preserved and solver numerical overshoot (e.g., 0.25002) is removed.
+    """
+
+    columns = raw_weights.index
+    n = len(columns)
+    if n == 0:
+        return pd.Series(dtype=float, name="weight")
+
+    cap = float(upper_bound)
+    eff_budget = float(min(max(float(total_budget), 0.0), max(cap, 0.0) * n))
+    if cap <= 0.0 or eff_budget <= 1e-15:
+        return pd.Series(0.0, index=columns, name="weight", dtype=float)
+
+    w = pd.to_numeric(raw_weights, errors="coerce").fillna(0.0).clip(lower=0.0).to_numpy(dtype=float)
+    total = float(w.sum())
+    if total <= 1e-15:
+        return pd.Series(eff_budget / float(n), index=columns, name="weight", dtype=float)
+
+    if w.max() <= cap + 1e-12 and abs(total - eff_budget) <= 1e-12:
+        return pd.Series(np.clip(w, 0.0, cap), index=columns, name="weight", dtype=float)
+
+    out = np.zeros(n, dtype=float)
+    active = np.ones(n, dtype=bool)
+    remaining = eff_budget
+    scaled = w * (eff_budget / total)
+
+    for _ in range(n + 2):
+        if not active.any() or remaining <= 1e-15:
+            break
+        active_vals = scaled[active]
+        val_sum = float(active_vals.sum())
+        if val_sum <= 1e-15:
+            provisional = np.full(int(active.sum()), remaining / float(active.sum()), dtype=float)
+        else:
+            provisional = remaining * (active_vals / val_sum)
+        over_cap = provisional > cap + 1e-15
+        if not over_cap.any():
+            out[active] = np.clip(provisional, 0.0, cap)
+            break
+        active_indices = np.where(active)[0]
+        capped_indices = active_indices[over_cap]
+        out[capped_indices] = cap
+        active[capped_indices] = False
+        remaining = max(0.0, eff_budget - float(out[~active].sum()))
+
+    return pd.Series(out, index=columns, name="weight", dtype=float)
+
+
 def capped_inverse_volatility_weight(
     returns: pd.DataFrame,
     upper_bound: float = 0.25,
@@ -70,36 +126,9 @@ def capped_inverse_volatility_weight(
     if len(columns) == 0:
         return pd.Series(dtype=float, name="weight")
 
-    cap = float(upper_bound)
-    budget = float(total_budget)
-    if cap <= 0.0 or budget <= 0.0:
-        return pd.Series(0.0, index=columns, name="weight", dtype=float)
-
     vol = returns.std().fillna(floor).clip(lower=floor)
     inv_vol = (1.0 / vol).astype(float)
-    target_sum = min(budget, cap * len(columns))
-
-    weights = pd.Series(0.0, index=columns, name="weight", dtype=float)
-    active = pd.Series(True, index=columns, dtype=bool)
-    remaining = target_sum
-
-    while active.any() and remaining > 1e-15:
-        scores = inv_vol.loc[active]
-        score_sum = float(scores.sum())
-        if score_sum <= 0.0:
-            provisional = pd.Series(remaining / float(active.sum()), index=scores.index)
-        else:
-            provisional = remaining * (scores / score_sum)
-        over_cap = provisional > cap + 1e-15
-        if not over_cap.any():
-            weights.loc[active] = provisional
-            break
-        capped_assets = over_cap[over_cap].index
-        weights.loc[capped_assets] = cap
-        active.loc[capped_assets] = False
-        remaining = max(0.0, target_sum - float(weights.loc[~active].sum()))
-
-    return weights.rename("weight")
+    return project_capped_simplex(inv_vol, upper_bound=upper_bound, total_budget=total_budget)
 
 
 def solve_min_variance(

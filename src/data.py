@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import time
 from dataclasses import dataclass
@@ -66,6 +67,16 @@ class DataBundle:
     prices: pd.DataFrame
     simple_returns: pd.DataFrame
     log_returns: pd.DataFrame
+
+
+def sha256_file(path: str | Path, chunk_size: int = 65536) -> str:
+    """Compute the lowercase hex SHA-256 checksum of a file on disk."""
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _download_yahoo_v8_chart_prices(
@@ -142,6 +153,26 @@ def _download_yahoo_v8_chart_prices(
     if prices.empty:
         raise ValueError("No price data was returned by Yahoo Finance v8 chart API.")
     return prices[tickers]
+
+
+def download_yahoo_v8_prices(
+    tickers: Iterable[str],
+    start: str,
+    end: str | None = None,
+    auto_adjust: bool = True,
+    timeout: int = 20,
+    max_retries: int = 3,
+) -> pd.DataFrame:
+    """Public wrapper around the Yahoo Finance v8 JSON chart API downloader."""
+
+    return _download_yahoo_v8_chart_prices(
+        tickers=list(tickers),
+        start=start,
+        end=end,
+        auto_adjust=auto_adjust,
+        timeout=timeout,
+        max_retries=max_retries,
+    )
 
 
 def download_price_data(
