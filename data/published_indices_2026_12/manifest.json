@@ -1,0 +1,26 @@
+{
+  "snapshot_name": "published_indices_2026_12",
+  "downloaded_utc": "2026-12-02",
+  "purpose": "B0 mandate feasibility bound (issue #12)",
+  "redistribution": "Raw AQR workbooks are not committed (public repo). Download them from the URLs below; the B0 runner checks these SHA-256 hashes. AQR reconstructs full history on each update, so later downloads may differ.",
+  "files": {
+    "Time-Series-Momentum-Factors-Monthly.xlsx": {
+      "url": "https://www.aqr.com/-/media/AQR/Documents/Insights/Data-Sets/Time-Series-Momentum-Factors-Monthly.xlsx",
+      "page": "https://www.aqr.com/Insights/Datasets/Time-Series-Momentum-Factors-Monthly",
+      "server_last_modified": "2026-06-26T15:54:55Z",
+      "data_through": "2026-05",
+      "fees_and_costs": "Academic factor excess returns (Moskowitz, Ooi & Pedersen 2012 construction); treated as gross of fees and trading costs.",
+      "sha256": "33470930e2269c0d97be4732ec2d9c27ddbc69ac8133b059a263e27400263eeb",
+      "size_bytes": 139830
+    },
+    "Century-of-Factor-Premia-Monthly.xlsx": {
+      "url": "https://www.aqr.com/-/media/AQR/Documents/Insights/Data-Sets/Century-of-Factor-Premia-Monthly.xlsx",
+      "page": "https://www.aqr.com/Insights/Datasets/Century-of-Factor-Premia-Monthly",
+      "server_last_modified": "2026-05-23T08:02:39Z",
+      "data_through": "2026-02",
+      "fees_and_costs": "Workbook states returns are gross of trading costs and fees (Ilmanen, Israel, Lee, Moskowitz & Thapar 2021).",
+      "sha256": "0bf8ba978e64964282ead98a6a25691218d4517d07c98c89e2716706f6f0a127",
+      "size_bytes": 1784414
+    }
+  }
+}

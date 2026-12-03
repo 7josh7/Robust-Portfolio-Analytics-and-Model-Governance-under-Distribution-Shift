@@ -1,0 +1,55 @@
+# B0 mandate feasibility bound (issue #12) — pre-declared before any B0 result was computed.
+# Spec: docs/research/proposed_mandate_study.md Section 2.1. Trial budget for B0: <= 4 combinations.
+
+ticket: "#12"
+phase: "b0_feasibility"
+
+mandate:                     # working assumptions, proposed_mandate_study.md Section 4 (issue #13)
+  target_cagr: 0.10
+  required_sharpe_vol_grid: [0.08, 0.10, 0.12]
+
+published_series:
+  directory: "data/published_indices_2026_12"
+  trend:
+    file: "Time-Series-Momentum-Factors-Monthly.xlsx"
+    sheet: "TSMOM Factors"
+    column: "TSMOM"            # AQR long/short 12-month time-series momentum, all asset classes
+  carry:
+    file: "Century-of-Factor-Premia-Monthly.xlsx"
+    sheet: "Century of Factor Premia"
+    column: "All Macro Carry"  # equity indices, fixed income, currencies, commodities carry
+
+# Both AQR series are academic factor returns, gross of fees and trading costs.
+# Haircut: subtract 0.20 Sharpe units per year, sized each month with the series' own
+# trailing 36-month volatility (about 2%/yr at 10% vol). Zero haircut is a cost
+# sensitivity of the same four combinations: it does not use the B0 budget of four
+# trials, but its rows are logged (category "sensitivity") and, like every logged row,
+# count toward Deflated Sharpe N per frozen_experiment_spec.md.
+gross_series_sharpe_haircut: 0.20
+sensitivity_sharpe_haircut: 0.0
+
+core:
+  name: "static_60_40"
+  weights: {SPY: 0.60, IEF: 0.40}
+  rebalance: "monthly"
+  cost_bps: 5.0              # per dollar traded, as in the frozen ETF study
+  funded: true               # leverage above 1x NAV is borrowed
+
+scaling:
+  target_vol: 0.10
+  lookback_months: 36        # trailing only; no look-ahead
+  financing_spread: 0.0075   # borrowed core exposure costs T-bill + 75 bps
+
+combinations:              # each combines its legs at equal risk, then scales to target_vol
+  trend_alone: [trend]
+  trend_carry: [trend, carry]
+  core_trend: [core, trend]
+  core_trend_carry: [core, trend_carry_overlay]  # overlay = trend_carry scaled to target_vol first
+
+windows:                   # labels match the Phase 3 trial-log windows so per-window DSR N counts B0
+  "2007_2015_apr": {start: "2007-04", end: "2015-12", frozen_daily: "2007_2015"}
+  "2016_2025": {start: "2016-01", end: "2025-12", frozen_daily: "2016_2025"}
+
+stop_rule:
+  required_sharpe: {"2007_2015_apr": 0.99, "2016_2025": 0.83}
+  max_drawdown_limit: -0.20  # on monthly wealth; understates daily drawdown

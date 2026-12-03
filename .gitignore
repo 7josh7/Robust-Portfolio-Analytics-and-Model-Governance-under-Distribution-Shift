@@ -14,3 +14,6 @@ paper - Shortcut*
 .env
 .env.*
 .worktrees/
+
+# AQR data-library workbooks: not redistributed (see data/published_indices_2026_12/manifest.json)
+data/published_indices_*/*.xlsx

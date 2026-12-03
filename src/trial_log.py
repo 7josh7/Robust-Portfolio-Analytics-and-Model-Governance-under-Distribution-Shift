@@ -255,6 +255,31 @@ def append_trial_log(
     return save_trial_log(combined, csv_path=csv_out, jsonl_path=jsonl_path)
 
 
+def upsert_trials(
+    records: list[dict[str, Any]] | pd.DataFrame,
+    csv_path: str | Path,
+    jsonl_path: str | Path | None = None,
+) -> pd.DataFrame:
+    """Write ``records`` into a trial log, replacing rows with the same ``trial_id``.
+
+    A rerun of the same trial replaces its row instead of double-counting it; every
+    other row, including earlier runs of a changed configuration, is kept unchanged.
+    """
+
+    new_frame = records_to_dataframe(records)
+    csv_out = Path(csv_path)
+    if csv_out.exists():
+        # round_trip keeps every float bit-identical, so untouched rows don't churn in diffs.
+        # Empty notes must stay empty rather than becoming the string "nan".
+        raw = pd.read_csv(csv_out, float_precision="round_trip", dtype={"parameter_notes": str})
+        existing = records_to_dataframe(raw.fillna({"parameter_notes": ""}))
+        existing = existing[~existing["trial_id"].isin(new_frame["trial_id"])]
+        combined = pd.concat([existing, new_frame], ignore_index=True)
+    else:
+        combined = new_frame
+    return save_trial_log(combined, csv_path=csv_out, jsonl_path=jsonl_path)
+
+
 def backfill_phase1_audit_trials(
     phase1_dir: str | Path = "results/phase1_audit",
     timestamp_utc: str | None = None,

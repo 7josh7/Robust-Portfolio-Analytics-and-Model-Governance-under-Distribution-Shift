@@ -14,12 +14,13 @@
     "tbill_daily_2003_2025.parquet": "987ae28b224680976e72d732f8a54ab5e3655d1bed7c7921a46faff0843420c2"
   },
   "trial_counts": {
-    "total_trials": 258,
+    "total_trials": 274,
     "phase1_audit_trials": 58,
     "phase3_2x2_trials": 32,
     "phase3_sensitivity_trials": 168,
-    "trials_2016_2025": 150,
-    "trials_2007_2015_apr": 92
+    "trials_2016_2025": 158,
+    "trials_2007_2015_apr": 100,
+    "b0_feasibility_trials": 16
   },
   "output_row_counts": {
     "cost_slippage_sensitivity.csv": 144,
@@ -29,6 +30,11 @@
     "risk_matched_passive_benchmark.csv": 8,
     "paired_bootstrap_inference.csv": 36,
     "deflated_sharpe_summary.csv": 16,
-    "full_trial_log.csv": 258
+    "full_trial_log.csv": 274
+  },
+  "dsr_refreshed": {
+    "timestamp_utc": "2026-12-03T03:07:33Z",
+    "by": "#12 B0 feasibility bound",
+    "n_trials": 274
   }
 }

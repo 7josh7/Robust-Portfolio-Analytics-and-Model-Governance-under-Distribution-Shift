@@ -1,0 +1,53 @@
+{
+  "ticket": "#12",
+  "run_timestamp_utc": "2026-12-03T03:07:33Z",
+  "config": "configs/b0_feasibility.yaml",
+  "config_hash": "dd129057fdb73ef3",
+  "published_files": {
+    "Time-Series-Momentum-Factors-Monthly.xlsx": {
+      "url": "https://www.aqr.com/-/media/AQR/Documents/Insights/Data-Sets/Time-Series-Momentum-Factors-Monthly.xlsx",
+      "page": "https://www.aqr.com/Insights/Datasets/Time-Series-Momentum-Factors-Monthly",
+      "server_last_modified": "2026-06-26T15:54:55Z",
+      "data_through": "2026-05",
+      "fees_and_costs": "Academic factor excess returns (Moskowitz, Ooi & Pedersen 2012 construction); treated as gross of fees and trading costs.",
+      "sha256": "33470930e2269c0d97be4732ec2d9c27ddbc69ac8133b059a263e27400263eeb",
+      "size_bytes": 139830
+    },
+    "Century-of-Factor-Premia-Monthly.xlsx": {
+      "url": "https://www.aqr.com/-/media/AQR/Documents/Insights/Data-Sets/Century-of-Factor-Premia-Monthly.xlsx",
+      "page": "https://www.aqr.com/Insights/Datasets/Century-of-Factor-Premia-Monthly",
+      "server_last_modified": "2026-05-23T08:02:39Z",
+      "data_through": "2026-02",
+      "fees_and_costs": "Workbook states returns are gross of trading costs and fees (Ilmanen, Israel, Lee, Moskowitz & Thapar 2021).",
+      "sha256": "0bf8ba978e64964282ead98a6a25691218d4517d07c98c89e2716706f6f0a127",
+      "size_bytes": 1784414
+    }
+  },
+  "core_rebuild_validation": {
+    "2007_2015_apr": {
+      "months": 104,
+      "correlation": 0.9994573835438776,
+      "ann_return_gap_rebuilt_minus_frozen": -0.0019315852721470197
+    },
+    "2016_2025": {
+      "months": 119,
+      "correlation": 0.99990314896642,
+      "ann_return_gap_rebuilt_minus_frozen": -0.00019860499113965452
+    }
+  },
+  "verdict_base_haircut": {
+    "go": false,
+    "passing_combinations": []
+  },
+  "verdict_zero_haircut_sensitivity": {
+    "go": false,
+    "passing_combinations": []
+  },
+  "trial_accounting": {
+    "budget_trials": 4,
+    "logged_rows_diagnostic": 8,
+    "logged_rows_zero_haircut_sensitivity": 8,
+    "dsr_counts_every_logged_row": true
+  },
+  "notes": "Monthly drawdowns understate daily drawdowns; passing B0 is necessary, not sufficient."
+}
